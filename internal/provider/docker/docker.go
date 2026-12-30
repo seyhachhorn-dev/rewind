@@ -161,7 +161,6 @@ func (p *Provider) current(ctx context.Context, env provider.Env) (*State, []str
 		return nil, nil, fmt.Errorf("parse docker compose config: %w", err)
 	}
 	st := &State{Project: cfg.Name}
-	byName := map[string]*Service{}
 	for name, svc := range cfg.Services {
 		s := Service{
 			Name:        name,
@@ -175,8 +174,11 @@ func (p *Provider) current(ctx context.Context, env provider.Env) (*State, []str
 		slices.Sort(s.Ports)
 		st.Services = append(st.Services, s)
 	}
+	// Index by position, not pointer: appending orphans below may move the
+	// slice to a new array, which would leave pointers dangling.
+	byName := map[string]int{}
 	for i := range st.Services {
-		byName[st.Services[i].Name] = &st.Services[i]
+		byName[st.Services[i].Name] = i
 	}
 
 	var warnings []string
@@ -205,12 +207,13 @@ func (p *Provider) current(ctx context.Context, env provider.Env) (*State, []str
 	}
 
 	for _, e := range entries {
-		s, ok := byName[e.Service]
+		i, ok := byName[e.Service]
 		if !ok {
 			st.Services = append(st.Services, Service{Name: e.Service, Orphan: true})
-			s = &st.Services[len(st.Services)-1]
-			byName[e.Service] = s
+			i = len(st.Services) - 1
+			byName[e.Service] = i
 		}
+		s := &st.Services[i]
 		if s.ContainerID != "" {
 			continue // scaled service: record the first container
 		}

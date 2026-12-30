@@ -95,6 +95,22 @@ func TestCapture(t *testing.T) {
 	}
 }
 
+func TestCaptureOrphansDoNotLoseState(t *testing.T) {
+	// Orphan containers listed before regular ones force the services
+	// slice to grow; state recorded afterwards must not be lost.
+	f := newFake()
+	f.responses["compose ps"] = `{"ID":"o1","Name":"app-old1-1","Service":"old1","State":"exited"}
+{"ID":"o2","Name":"app-old2-1","Service":"old2","State":"exited"}
+{"ID":"o3","Name":"app-old3-1","Service":"old3","State":"exited"}
+{"ID":"aaa111","Name":"app-db-1","Service":"db","State":"running","Health":"healthy"}
+{"ID":"bbb222","Name":"app-cache-1","Service":"cache","State":"running"}
+`
+	by := index(capture(t, f))
+	if len(by) != 6 || !by["db"].Running() || by["db"].ContainerID != "aaa111" || !by["cache"].Running() || !by["old2"].Orphan {
+		t.Errorf("services = %+v", by)
+	}
+}
+
 func TestCaptureDaemonDown(t *testing.T) {
 	f := newFake()
 	f.errs["compose ps"] = errors.New("Cannot connect to the Docker daemon")
