@@ -15,8 +15,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/seyachhorn-dev/rewind/internal/manifest"
-	"github.com/seyachhorn-dev/rewind/internal/provider/filesystem"
+	"github.com/seyhachhorn-dev/rewind/internal/manifest"
+	"github.com/seyhachhorn-dev/rewind/internal/provider/filesystem"
 )
 
 // Kind classifies a change, described from the snapshot to the present.

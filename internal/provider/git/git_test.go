@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/seyachhorn-dev/rewind/internal/manifest"
-	"github.com/seyachhorn-dev/rewind/internal/storage/blob"
+	"github.com/seyhachhorn-dev/rewind/internal/manifest"
+	"github.com/seyhachhorn-dev/rewind/internal/storage/blob"
 )
 
 // gitEnv isolates tests from the developer's global and system git config.

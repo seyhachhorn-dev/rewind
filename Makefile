@@ -1,5 +1,5 @@
 BINARY  := rewind
-PKG     := github.com/seyachhorn-dev/rewind
+PKG     := github.com/seyhachhorn-dev/rewind
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo v0.1.0-dev)
 COMMIT  ?= $(shell git rev-parse --verify -q HEAD 2>/dev/null)
 DATE    ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)

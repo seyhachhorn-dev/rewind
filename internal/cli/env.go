@@ -8,16 +8,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/seyachhorn-dev/rewind/internal/buildinfo"
-	"github.com/seyachhorn-dev/rewind/internal/config"
-	"github.com/seyachhorn-dev/rewind/internal/manifest"
-	"github.com/seyachhorn-dev/rewind/internal/provider"
-	"github.com/seyachhorn-dev/rewind/internal/provider/docker"
-	"github.com/seyachhorn-dev/rewind/internal/snapshot"
-	"github.com/seyachhorn-dev/rewind/internal/storage/blob"
-	"github.com/seyachhorn-dev/rewind/internal/storage/metadata"
-	"github.com/seyachhorn-dev/rewind/internal/workspace"
-	"github.com/seyachhorn-dev/rewind/internal/xdg"
+	"github.com/seyhachhorn-dev/rewind/internal/buildinfo"
+	"github.com/seyhachhorn-dev/rewind/internal/config"
+	"github.com/seyhachhorn-dev/rewind/internal/manifest"
+	"github.com/seyhachhorn-dev/rewind/internal/provider"
+	"github.com/seyhachhorn-dev/rewind/internal/provider/docker"
+	"github.com/seyhachhorn-dev/rewind/internal/snapshot"
+	"github.com/seyhachhorn-dev/rewind/internal/storage/blob"
+	"github.com/seyhachhorn-dev/rewind/internal/storage/metadata"
+	"github.com/seyhachhorn-dev/rewind/internal/workspace"
+	"github.com/seyhachhorn-dev/rewind/internal/xdg"
 )
 
 // env is everything a workspace command needs. Call close when done.

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/seyachhorn-dev/rewind/internal/config"
+	"github.com/seyhachhorn-dev/rewind/internal/config"
 )
 
 // testEnv returns a project directory and Options whose home and data dirs

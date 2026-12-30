@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/seyachhorn-dev/rewind/internal/config"
-	"github.com/seyachhorn-dev/rewind/internal/lock"
-	"github.com/seyachhorn-dev/rewind/internal/manifest"
-	"github.com/seyachhorn-dev/rewind/internal/storage/blob"
-	"github.com/seyachhorn-dev/rewind/internal/storage/metadata"
+	"github.com/seyhachhorn-dev/rewind/internal/config"
+	"github.com/seyhachhorn-dev/rewind/internal/lock"
+	"github.com/seyhachhorn-dev/rewind/internal/manifest"
+	"github.com/seyhachhorn-dev/rewind/internal/storage/blob"
+	"github.com/seyhachhorn-dev/rewind/internal/storage/metadata"
 )
 
 type fixture struct {

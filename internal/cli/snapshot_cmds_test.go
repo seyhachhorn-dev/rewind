@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/seyachhorn-dev/rewind/internal/storage/metadata"
-	"github.com/seyachhorn-dev/rewind/internal/workspace"
+	"github.com/seyhachhorn-dev/rewind/internal/storage/metadata"
+	"github.com/seyhachhorn-dev/rewind/internal/workspace"
 )
 
 // initWorkspace creates and initializes a workspace and chdirs into it.

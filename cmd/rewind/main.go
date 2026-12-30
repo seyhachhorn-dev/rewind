@@ -4,7 +4,7 @@ package main
 import (
 	"os"
 
-	"github.com/seyachhorn-dev/rewind/internal/cli"
+	"github.com/seyhachhorn-dev/rewind/internal/cli"
 )
 
 func main() {

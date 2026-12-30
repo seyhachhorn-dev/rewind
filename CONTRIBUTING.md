@@ -10,7 +10,7 @@ restore code.
 Requirements: Linux, Go (version in `go.mod`), Git.
 
 ```bash
-git clone https://github.com/seyachhorn-dev/rewind
+git clone https://github.com/seyhachhorn-dev/rewind
 cd rewind
 make check   # go vet + race-enabled tests + gofmt check (what CI runs)
 make build   # ./bin/rewind

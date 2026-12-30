@@ -12,7 +12,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/seyachhorn-dev/rewind/internal/pathmatch"
+	"github.com/seyhachhorn-dev/rewind/internal/pathmatch"
 )
 
 const (

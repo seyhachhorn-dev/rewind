@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/seyachhorn-dev/rewind/internal/storage/metadata"
+	"github.com/seyhachhorn-dev/rewind/internal/storage/metadata"
 )
 
 // findSnapshot resolves a snapshot reference. When nothing matches, the

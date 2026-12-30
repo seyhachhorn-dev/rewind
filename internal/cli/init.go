@@ -9,8 +9,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/seyachhorn-dev/rewind/internal/workspace"
-	"github.com/seyachhorn-dev/rewind/internal/xdg"
+	"github.com/seyhachhorn-dev/rewind/internal/workspace"
+	"github.com/seyhachhorn-dev/rewind/internal/xdg"
 )
 
 func newInitCommand(g *globals) *cobra.Command {

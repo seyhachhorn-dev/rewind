@@ -38,13 +38,13 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/seyachhorn-dev/rewind/internal/config"
-	"github.com/seyachhorn-dev/rewind/internal/diff"
-	"github.com/seyachhorn-dev/rewind/internal/manifest"
-	"github.com/seyachhorn-dev/rewind/internal/provider"
-	"github.com/seyachhorn-dev/rewind/internal/provider/filesystem"
-	"github.com/seyachhorn-dev/rewind/internal/snapshot"
-	"github.com/seyachhorn-dev/rewind/internal/storage/metadata"
+	"github.com/seyhachhorn-dev/rewind/internal/config"
+	"github.com/seyhachhorn-dev/rewind/internal/diff"
+	"github.com/seyhachhorn-dev/rewind/internal/manifest"
+	"github.com/seyhachhorn-dev/rewind/internal/provider"
+	"github.com/seyhachhorn-dev/rewind/internal/provider/filesystem"
+	"github.com/seyhachhorn-dev/rewind/internal/snapshot"
+	"github.com/seyhachhorn-dev/rewind/internal/storage/metadata"
 )
 
 // Op is a restore operation.

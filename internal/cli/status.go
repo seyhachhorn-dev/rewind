@@ -8,8 +8,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/seyachhorn-dev/rewind/internal/provider/docker"
-	"github.com/seyachhorn-dev/rewind/internal/provider/git"
+	"github.com/seyhachhorn-dev/rewind/internal/provider/docker"
+	"github.com/seyhachhorn-dev/rewind/internal/provider/git"
 )
 
 func newStatusCommand(g *globals) *cobra.Command {

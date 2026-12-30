@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/seyachhorn-dev/rewind/internal/provider"
+	"github.com/seyhachhorn-dev/rewind/internal/provider"
 )
 
 // fakeProvider records a "running" flag and checks that, when Apply runs,

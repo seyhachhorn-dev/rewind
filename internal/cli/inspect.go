@@ -8,7 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/seyachhorn-dev/rewind/internal/manifest"
+	"github.com/seyhachhorn-dev/rewind/internal/manifest"
 )
 
 // errVerifyFailed makes `inspect --verify` exit non-zero without printing a

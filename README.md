@@ -16,7 +16,7 @@ Compose services and local PostgreSQL databases.
 Requires Go 1.26+ on Linux.
 
 ```bash
-git clone https://github.com/seyachhorn-dev/rewind
+git clone https://github.com/seyhachhorn-dev/rewind
 cd rewind
 make build          # produces ./bin/rewind
 make install        # or install into $(go env GOPATH)/bin

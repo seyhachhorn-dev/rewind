@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/seyachhorn-dev/rewind/internal/provider"
+	"github.com/seyhachhorn-dev/rewind/internal/provider"
 )
 
 // Fixtures modeled on real `docker compose` v5 output. The config contains

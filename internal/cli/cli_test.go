@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/seyachhorn-dev/rewind/internal/buildinfo"
+	"github.com/seyhachhorn-dev/rewind/internal/buildinfo"
 )
 
 // run executes the CLI in-process with isolated HOME and XDG directories.

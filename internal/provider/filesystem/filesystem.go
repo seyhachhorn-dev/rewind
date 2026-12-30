@@ -22,10 +22,10 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/seyachhorn-dev/rewind/internal/config"
-	"github.com/seyachhorn-dev/rewind/internal/manifest"
-	"github.com/seyachhorn-dev/rewind/internal/pathmatch"
-	"github.com/seyachhorn-dev/rewind/internal/storage/blob"
+	"github.com/seyhachhorn-dev/rewind/internal/config"
+	"github.com/seyhachhorn-dev/rewind/internal/manifest"
+	"github.com/seyhachhorn-dev/rewind/internal/pathmatch"
+	"github.com/seyhachhorn-dev/rewind/internal/storage/blob"
 )
 
 // TempPrefix names temporary files that restore creates next to their

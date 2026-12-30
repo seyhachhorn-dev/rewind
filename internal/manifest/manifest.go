@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/seyachhorn-dev/rewind/internal/storage/blob"
+	"github.com/seyhachhorn-dev/rewind/internal/storage/blob"
 )
 
 // Format is the manifest format version this binary writes. Readers accept

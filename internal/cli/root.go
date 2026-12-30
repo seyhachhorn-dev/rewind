@@ -10,8 +10,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/seyachhorn-dev/rewind/internal/buildinfo"
-	"github.com/seyachhorn-dev/rewind/internal/logging"
+	"github.com/seyhachhorn-dev/rewind/internal/buildinfo"
+	"github.com/seyhachhorn-dev/rewind/internal/logging"
 )
 
 // EnvAllowRoot permits running state-changing commands as root.

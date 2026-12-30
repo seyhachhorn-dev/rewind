@@ -1,4 +1,4 @@
-module github.com/seyachhorn-dev/rewind
+module github.com/seyhachhorn-dev/rewind
 
 go 1.26.8
 

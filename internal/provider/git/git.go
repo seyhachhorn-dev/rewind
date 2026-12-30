@@ -17,8 +17,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/seyachhorn-dev/rewind/internal/manifest"
-	"github.com/seyachhorn-dev/rewind/internal/storage/blob"
+	"github.com/seyhachhorn-dev/rewind/internal/manifest"
+	"github.com/seyhachhorn-dev/rewind/internal/storage/blob"
 )
 
 // ErrNotRepo means the workspace is not inside a Git repository.

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/seyachhorn-dev/rewind/internal/storage/metadata"
+	"github.com/seyhachhorn-dev/rewind/internal/storage/metadata"
 )
 
 func TestLevenshtein(t *testing.T) {

@@ -9,7 +9,7 @@ import (
 
 // These are overridden at link time by the Makefile, for example:
 //
-//	go build -ldflags "-X github.com/seyachhorn-dev/rewind/internal/buildinfo.Version=v0.1.0"
+//	go build -ldflags "-X github.com/seyhachhorn-dev/rewind/internal/buildinfo.Version=v0.1.0"
 //
 // When they are not set, Get falls back to the VCS metadata that the Go
 // toolchain embeds automatically (Go 1.18+).

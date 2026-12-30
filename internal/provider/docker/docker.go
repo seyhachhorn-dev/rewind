@@ -25,7 +25,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/seyachhorn-dev/rewind/internal/provider"
+	"github.com/seyhachhorn-dev/rewind/internal/provider"
 )
 
 // Name is the provider's manifest key.

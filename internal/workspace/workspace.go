@@ -11,8 +11,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/seyachhorn-dev/rewind/internal/config"
-	"github.com/seyachhorn-dev/rewind/internal/fsutil"
+	"github.com/seyhachhorn-dev/rewind/internal/config"
+	"github.com/seyhachhorn-dev/rewind/internal/fsutil"
 )
 
 var (

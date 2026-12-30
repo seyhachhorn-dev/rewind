@@ -8,8 +8,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/seyachhorn-dev/rewind/internal/diff"
-	"github.com/seyachhorn-dev/rewind/internal/restore"
+	"github.com/seyhachhorn-dev/rewind/internal/diff"
+	"github.com/seyhachhorn-dev/rewind/internal/restore"
 )
 
 // errRestoreIncomplete makes the process exit non-zero when some changes
