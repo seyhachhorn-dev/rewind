@@ -239,3 +239,15 @@ func TestGitDrift(t *testing.T) {
 		t.Error("drift with unknown snapshot state")
 	}
 }
+
+func TestCompareIgnoresRewindDirInOldSnapshots(t *testing.T) {
+	e := setup(t)
+	e.write(t, "a", "x", 0o644)
+	m := e.save(t, config.Default())
+	// Simulate a snapshot from an older version that captured .rewind/.
+	m.Files = append(m.Files, manifest.File{Path: ".rewind/config.yaml", Type: manifest.TypeFile, Mode: 0o644, Hash: m.Files[0].Hash})
+	m.Sort()
+	if res := e.compare(t, config.Default(), m); len(res.Changes) != 0 {
+		t.Errorf("changes = %+v", res.Changes)
+	}
+}

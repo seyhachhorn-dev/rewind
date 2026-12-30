@@ -35,7 +35,7 @@ func TestSnapshotWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`Saved snapshot "before-agent"`, "Files:    2", "1 sensitive (.env)"} {
+	for _, want := range []string{`Saved snapshot "before-agent"`, "Files:    1", "1 sensitive (.env)"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("save output missing %q:\n%s", want, out)
 		}
@@ -53,10 +53,13 @@ func TestSnapshotWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Status:   complete", "main.go", ".rewind/config.yaml", "sensitive  .env", "Integrity: OK"} {
+	for _, want := range []string{"Status:   complete", "main.go", "sensitive  .env", "Integrity: OK"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("inspect output missing %q:\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, ".rewind/config.yaml") {
+		t.Errorf("rewind's own config was captured:\n%s", out)
 	}
 
 	out, _, err = run(t, "status")
@@ -153,7 +156,7 @@ func TestSaveFromSubdirectory(t *testing.T) {
 	}
 	t.Chdir(sub)
 	out, _, err := run(t, "save", "from-sub")
-	if err != nil || !strings.Contains(out, "Files:    2") {
+	if err != nil || !strings.Contains(out, "Files:    1") {
 		t.Errorf("save from subdir: %v\n%s", err, out)
 	}
 }
@@ -162,5 +165,31 @@ func TestInspectUnknownSnapshot(t *testing.T) {
 	initWorkspace(t)
 	if _, _, err := run(t, "inspect", "nope"); !errors.Is(err, metadata.ErrNotFound) {
 		t.Errorf("err = %v, want ErrNotFound", err)
+	}
+}
+
+// Regression: restore used to roll back .rewind/config.yaml, silently
+// removing settings such as allow_restore that were added after the
+// snapshot, which then blocked undoing the restore.
+func TestRestoreNeverChangesRewindConfig(t *testing.T) {
+	project := initWorkspace(t)
+	cfgPath := filepath.Join(project, ".rewind", "config.yaml")
+	if _, _, err := run(t, "save", "s1"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(cfgPath)
+	edited := string(b) + "# edited after the snapshot\n"
+	os.WriteFile(cfgPath, []byte(edited), 0o644)
+	os.WriteFile(filepath.Join(project, "main.go"), []byte("changed"), 0o644)
+
+	out, _, err := run(t, "diff", "s1")
+	if err != nil || strings.Contains(out, ".rewind") {
+		t.Errorf("diff reports rewind config: %v\n%s", err, out)
+	}
+	if _, _, err := run(t, "restore", "s1", "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(cfgPath); string(got) != edited {
+		t.Error("restore changed .rewind/config.yaml")
 	}
 }

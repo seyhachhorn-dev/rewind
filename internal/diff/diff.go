@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/seyhachhorn-dev/rewind/internal/config"
 	"github.com/seyhachhorn-dev/rewind/internal/manifest"
 	"github.com/seyhachhorn-dev/rewind/internal/provider/filesystem"
 )
@@ -81,6 +82,10 @@ func Compare(ctx context.Context, root string, rules filesystem.Rules, m *manife
 	}
 	snap := make(map[string]*manifest.File, len(m.Files))
 	for i := range m.Files {
+		// Snapshots made before .rewind/ was excluded may contain it.
+		if strings.HasPrefix(m.Files[i].Path, config.DirName+"/") {
+			continue
+		}
 		snap[m.Files[i].Path] = &m.Files[i]
 	}
 	unreadableNow := map[string]bool{}

@@ -99,7 +99,9 @@ func Scan(ctx context.Context, root string, rules Rules) (ScanResult, error) {
 
 		if d.IsDir() {
 			// Git internals are captured by the Git provider, never as files.
-			if d.Name() == ".git" {
+			// Rewind's own settings (.rewind/) are not workspace state:
+			// restoring them would change the rules that govern restore.
+			if d.Name() == ".git" || rel == config.DirName {
 				return fs.SkipDir
 			}
 			if included {
