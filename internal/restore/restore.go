@@ -11,7 +11,9 @@
 //  4. immediately before each change, re-check that the file still matches
 //     the plan; skip and report it otherwise (never overwrite unseen data);
 //  5. write through os.Root, refusing symlinked parent directories;
-//  6. re-inspect every changed path and report mismatches.
+//  6. re-inspect every changed path and report mismatches;
+//  7. if requested, apply service provider steps (after files, so restored
+//     configuration is what services start with).
 //
 // Only files are restored. Git refs, HEAD, and the index are never
 // modified; drift is reported instead. Modification times are not
@@ -39,6 +41,7 @@ import (
 	"github.com/seyachhorn-dev/rewind/internal/config"
 	"github.com/seyachhorn-dev/rewind/internal/diff"
 	"github.com/seyachhorn-dev/rewind/internal/manifest"
+	"github.com/seyachhorn-dev/rewind/internal/provider"
 	"github.com/seyachhorn-dev/rewind/internal/provider/filesystem"
 	"github.com/seyachhorn-dev/rewind/internal/snapshot"
 	"github.com/seyachhorn-dev/rewind/internal/storage/metadata"
@@ -83,7 +86,13 @@ type Plan struct {
 	// StagedNow lists files staged in the index right now. Restore leaves
 	// the index alone, so these stay staged.
 	StagedNow []string
-	Warnings  []string
+	// Services are provider steps (e.g. start/stop Compose services). They
+	// are always planned so the user can see them, but applied only when
+	// ApplyServices is set.
+	Services      []provider.Step
+	ServiceNotes  []string
+	ApplyServices bool
+	Warnings      []string
 }
 
 // Count returns the number of actions with the given op.
@@ -102,12 +111,19 @@ type Options struct {
 	// KeepNew leaves files created since the snapshot in place instead of
 	// deleting them.
 	KeepNew bool
+	// Services also restores service state (start/stop Compose services).
+	Services bool
 }
 
 // Engine plans and applies restores.
 type Engine struct {
 	Snap   *snapshot.Engine
 	Logger *slog.Logger
+}
+
+// HasChanges reports whether Apply would do anything.
+func (p *Plan) HasChanges() bool {
+	return len(p.Actions) > 0 || (p.ApplyServices && len(p.Services) > 0)
 }
 
 // Plan computes the actions needed to restore snap. It changes nothing.
@@ -204,6 +220,28 @@ func (e *Engine) Plan(ctx context.Context, ws metadata.Workspace, cfg config.Pro
 			}
 		}
 	}
+
+	p.ApplyServices = opts.Services
+	penv := provider.Env{Root: ws.Root, Logger: e.Logger}
+	for _, prov := range e.Snap.Providers {
+		state, ok := m.Providers[prov.Name()]
+		if !ok {
+			continue
+		}
+		r, ok := prov.(provider.Restorer)
+		if !ok {
+			continue
+		}
+		pp, err := r.PlanRestore(ctx, penv, state)
+		if err != nil {
+			p.ServiceNotes = append(p.ServiceNotes, fmt.Sprintf("%s: cannot plan service restore: %v", prov.Name(), err))
+			continue
+		}
+		p.Services = append(p.Services, pp.Steps...)
+		for _, n := range pp.Notes {
+			p.ServiceNotes = append(p.ServiceNotes, prov.Name()+": "+n)
+		}
+	}
 	return p, nil
 }
 
@@ -225,6 +263,8 @@ type Result struct {
 	Failed    []Conflict // attempted but failed
 	// VerifyFailures lists paths that do not match the snapshot afterwards.
 	VerifyFailures []string
+	// Services reports each applied provider step; Err is nil on success.
+	Services []provider.Result
 }
 
 // ErrIntegrity means snapshot content is missing or corrupt; nothing was
@@ -239,7 +279,7 @@ var ErrRecoveryIncomplete = errors.New("recovery snapshot is incomplete; nothing
 // sequence.
 func (e *Engine) Apply(ctx context.Context, ws metadata.Workspace, cfg config.Project, p *Plan) (*Result, error) {
 	res := &Result{Conflicts: slices.Clone(p.Conflicts)}
-	if len(p.Actions) == 0 {
+	if !p.HasChanges() {
 		return res, nil
 	}
 	l, err := e.Snap.Lock(ws)
@@ -360,9 +400,36 @@ func (e *Engine) Apply(ctx context.Context, ws metadata.Workspace, cfg config.Pr
 			}
 		}
 	}
+	// 7. Services run after files, so that restored compose files are the
+	// configuration that services start with.
+	if p.ApplyServices && len(p.Services) > 0 {
+		res.Services = e.applyServices(ctx, ws, p.Services)
+	}
+
 	e.Logger.Info("restore applied", "snapshot", p.Snapshot.Name, "applied", len(res.Applied),
 		"conflicts", len(res.Conflicts), "failed", len(res.Failed), "verify_failures", len(res.VerifyFailures))
 	return res, nil
+}
+
+func (e *Engine) applyServices(ctx context.Context, ws metadata.Workspace, steps []provider.Step) []provider.Result {
+	penv := provider.Env{Root: ws.Root, Logger: e.Logger}
+	var results []provider.Result
+	for _, prov := range e.Snap.Providers {
+		r, ok := prov.(provider.Restorer)
+		if !ok {
+			continue
+		}
+		var mine []provider.Step
+		for _, s := range steps {
+			if s.Provider == prov.Name() {
+				mine = append(mine, s)
+			}
+		}
+		if len(mine) > 0 {
+			results = append(results, r.Apply(ctx, penv, mine)...)
+		}
+	}
+	return results
 }
 
 // precondition reports whether the path still looks as it did at planning

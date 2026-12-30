@@ -71,6 +71,19 @@ at least 4 characters.`,
 				b.WriteString("  Git:      not captured\n")
 			}
 
+			for name, state := range m.Providers {
+				lines := []string{"(captured by a provider this rewind version does not know)"}
+				if prov := e.providerByName(name); prov != nil {
+					if l, err := prov.Describe(state); err == nil {
+						lines = l
+					}
+				}
+				fmt.Fprintf(&b, "\n%s:\n", providerTitle(name))
+				for _, l := range lines {
+					fmt.Fprintf(&b, "  %s\n", l)
+				}
+			}
+
 			if len(m.Skipped) > 0 {
 				b.WriteString("\nSkipped:\n")
 				for _, s := range m.Skipped {

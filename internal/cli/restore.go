@@ -17,7 +17,7 @@ import (
 var errRestoreIncomplete = errors.New("restore incomplete; see the report above")
 
 func newRestoreCommand(g *globals) *cobra.Command {
-	var dryRun, yes, keepNew bool
+	var dryRun, yes, keepNew, services bool
 	cmd := &cobra.Command{
 		Use:   "restore <snapshot>",
 		Short: "Restore workspace files to a snapshot",
@@ -32,6 +32,12 @@ What restore changes:
   - files created since the snapshot are deleted (unless --keep-new)
   - permission changes are reverted
 
+With --services, Docker Compose services are also returned to their
+snapshot state: services that were running are started (or recreated if
+their configuration changed), and services that were not running are
+stopped. Only "docker compose up" and "docker stop" are used; containers,
+volumes, and images are never removed, and images are never pulled.
+
 What restore never touches:
   - ignored, excluded, and sensitive files (e.g. node_modules/, .env)
   - files the snapshot could not capture
@@ -40,7 +46,8 @@ What restore never touches:
 Always preview first with --dry-run.`,
 		Example: `  rewind restore before-ai-agent --dry-run
   rewind restore before-ai-agent
-  rewind restore before-ai-agent --keep-new --yes`,
+  rewind restore before-ai-agent --keep-new --yes
+  rewind restore before-ai-agent --services`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := refuseRoot(); err != nil {
@@ -58,7 +65,7 @@ Always preview first with --dry-run.`,
 				return err
 			}
 			eng := &restore.Engine{Snap: e.engine, Logger: g.logger}
-			plan, err := eng.Plan(ctx, e.ws, e.cfg, snap, restore.Options{KeepNew: keepNew})
+			plan, err := eng.Plan(ctx, e.ws, e.cfg, snap, restore.Options{KeepNew: keepNew, Services: services})
 			if err != nil {
 				return err
 			}
@@ -66,8 +73,11 @@ Always preview first with --dry-run.`,
 			if _, err := io.WriteString(out, formatPlan(plan)); err != nil {
 				return err
 			}
-			if len(plan.Actions) == 0 {
-				fmt.Fprintln(out, "Nothing to restore: the workspace already matches this snapshot.")
+			if !plan.HasChanges() {
+				fmt.Fprintln(out, "Nothing to restore: the workspace files already match this snapshot.")
+				if len(plan.Services) > 0 {
+					fmt.Fprintf(out, "To also restore services, run: rewind restore %s --services\n", args[0])
+				}
 				return nil
 			}
 			if dryRun {
@@ -75,11 +85,18 @@ Always preview first with --dry-run.`,
 				if keepNew {
 					apply += " --keep-new"
 				}
+				if services {
+					apply += " --services"
+				}
 				fmt.Fprintf(out, "DRY RUN — nothing was changed.\nTo apply this plan, run:\n\n  %s\n", apply)
 				return nil
 			}
 			if !yes {
-				ok, err := confirm(cmd, fmt.Sprintf("Apply %d change(s) to %s? A recovery snapshot is saved first. [y/N] ", len(plan.Actions), e.ws.Root))
+				n := len(plan.Actions)
+				if plan.ApplyServices {
+					n += len(plan.Services)
+				}
+				ok, err := confirm(cmd, fmt.Sprintf("Apply %d change(s) to %s? A recovery snapshot is saved first. [y/N] ", n, e.ws.Root))
 				if err != nil {
 					return err
 				}
@@ -102,6 +119,7 @@ Always preview first with --dry-run.`,
 	cmd.Flags().BoolVarP(&dryRun, "dry-run", "n", false, "show what would change without changing anything")
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "do not ask for confirmation")
 	cmd.Flags().BoolVar(&keepNew, "keep-new", false, "keep files created since the snapshot instead of deleting them")
+	cmd.Flags().BoolVar(&services, "services", false, "also start/stop Docker Compose services to match the snapshot")
 	return cmd
 }
 
@@ -147,6 +165,22 @@ func formatPlan(p *restore.Plan) string {
 				fmt.Fprintf(&b, "  %-9s %s (%o → %o)\n", "chmod", a.Path, a.Have.Mode, a.Want.Mode)
 			}
 		}
+		b.WriteString("\n")
+	}
+	if len(p.Services) > 0 {
+		b.WriteString("Services:\n")
+		for _, st := range p.Services {
+			fmt.Fprintf(&b, "  %-9s %s (%s)\n", st.Action, st.Subject, st.Detail)
+		}
+		if !p.ApplyServices {
+			b.WriteString("  Not applied: add --services to start/stop services.\n")
+		}
+		b.WriteString("\n")
+	}
+	for _, n := range p.ServiceNotes {
+		fmt.Fprintf(&b, "Note: %s\n", n)
+	}
+	if len(p.ServiceNotes) > 0 {
 		b.WriteString("\n")
 	}
 	if len(p.Conflicts) > 0 {
@@ -206,13 +240,29 @@ func reportRestore(w io.Writer, name string, res *restore.Result) error {
 	} else if len(res.Applied) > 0 {
 		b.WriteString("Verified: every changed file matches the snapshot.\n")
 	}
+	serviceFailed := false
+	if len(res.Services) > 0 {
+		b.WriteString("\nServices:\n")
+		for _, r := range res.Services {
+			status := "ok"
+			if r.Err != nil {
+				status = "FAILED: " + r.Err.Error()
+				serviceFailed = true
+			}
+			fmt.Fprintf(&b, "  %-9s %s: %s\n", r.Step.Action, r.Step.Subject, status)
+		}
+	}
 	if res.Recovery != nil {
-		fmt.Fprintf(&b, "\nTo undo: rewind restore %s\n", res.Recovery.Name)
+		undo := "rewind restore " + res.Recovery.Name
+		if len(res.Services) > 0 {
+			undo += " --services"
+		}
+		fmt.Fprintf(&b, "\nTo undo: %s\n", undo)
 	}
 	if _, err := io.WriteString(w, b.String()); err != nil {
 		return err
 	}
-	if len(res.Failed) > 0 || len(res.VerifyFailures) > 0 {
+	if len(res.Failed) > 0 || len(res.VerifyFailures) > 0 || serviceFailed {
 		return errRestoreIncomplete
 	}
 	return nil

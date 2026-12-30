@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/seyachhorn-dev/rewind/internal/provider/docker"
 	"github.com/seyachhorn-dev/rewind/internal/provider/git"
 )
 
@@ -38,6 +40,16 @@ func newStatusCommand(g *globals) *cobra.Command {
 					fmt.Fprintf(&b, "Git:       unavailable (%v)\n", err)
 				} else {
 					fmt.Fprintf(&b, "Git:       %s\n", gitLine(st))
+				}
+			}
+
+			if ok, _ := docker.New().Detect(ctx, e.providerEnv()); ok {
+				if data, _, err := docker.New().Capture(ctx, e.providerEnv()); err != nil {
+					fmt.Fprintf(&b, "Services:  unavailable (%v)\n", err)
+				} else {
+					var st docker.State
+					json.Unmarshal(data, &st)
+					fmt.Fprintf(&b, "Services:  %s\n", dockerSummary(st))
 				}
 			}
 

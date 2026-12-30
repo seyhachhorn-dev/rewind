@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/seyachhorn-dev/rewind/internal/manifest"
+	"github.com/seyachhorn-dev/rewind/internal/provider/docker"
 	"github.com/seyachhorn-dev/rewind/internal/snapshot"
 )
 
@@ -61,6 +63,17 @@ func printSaveResult(w io.Writer, res snapshot.SaveResult, took time.Duration) e
 		fmt.Fprintf(&b, "  Git:      %s\n", gitLine(m.Git))
 	}
 
+	for name, state := range m.Providers {
+		if name != docker.Name {
+			fmt.Fprintf(&b, "  %-9s captured\n", name+":")
+			continue
+		}
+		var st docker.State
+		if json.Unmarshal(state, &st) == nil {
+			fmt.Fprintf(&b, "  Services: %s\n", dockerSummary(st))
+		}
+	}
+
 	bySkip := map[string][]string{}
 	for _, sk := range m.Skipped {
 		bySkip[sk.Reason] = append(bySkip[sk.Reason], sk.Path)
@@ -96,6 +109,24 @@ func printSaveResult(w io.Writer, res snapshot.SaveResult, took time.Duration) e
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+// dockerSummary renders "2 of 3 running (db, cache)".
+func dockerSummary(st docker.State) string {
+	if !st.DaemonAvailable {
+		return fmt.Sprintf("%d in compose file; state unknown (Docker not reachable)", len(st.Services))
+	}
+	var running []string
+	for _, s := range st.Services {
+		if s.Running() {
+			running = append(running, s.Name)
+		}
+	}
+	out := fmt.Sprintf("%d of %d running", len(running), len(st.Services))
+	if len(running) > 0 {
+		out += " (" + joinLimited(running, 4) + ")"
+	}
+	return out
 }
 
 func countChanges(g *manifest.Git) (staged, unstaged int) {

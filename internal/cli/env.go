@@ -11,6 +11,8 @@ import (
 	"github.com/seyachhorn-dev/rewind/internal/buildinfo"
 	"github.com/seyachhorn-dev/rewind/internal/config"
 	"github.com/seyachhorn-dev/rewind/internal/manifest"
+	"github.com/seyachhorn-dev/rewind/internal/provider"
+	"github.com/seyachhorn-dev/rewind/internal/provider/docker"
 	"github.com/seyachhorn-dev/rewind/internal/snapshot"
 	"github.com/seyachhorn-dev/rewind/internal/storage/blob"
 	"github.com/seyachhorn-dev/rewind/internal/storage/metadata"
@@ -79,13 +81,34 @@ func openWorkspace(ctx context.Context, g *globals) (*env, error) {
 	return &env{
 		dirs: dirs, db: db, ws: ws, cfg: cfg,
 		engine: &snapshot.Engine{
-			DB:      db,
-			Blobs:   blobs,
-			LockDir: dirs.State,
-			Version: buildinfo.Get().Version,
-			Logger:  g.logger,
+			DB:        db,
+			Blobs:     blobs,
+			LockDir:   dirs.State,
+			Version:   buildinfo.Get().Version,
+			Logger:    g.logger,
+			Providers: defaultProviders(),
 		},
 	}, nil
+}
+
+// defaultProviders lists the service providers rewind runs. Add new
+// providers here.
+func defaultProviders() []provider.Provider {
+	return []provider.Provider{docker.New()}
+}
+
+// providerByName returns the registered provider with the given name.
+func (e *env) providerByName(name string) provider.Provider {
+	for _, p := range e.engine.Providers {
+		if p.Name() == name {
+			return p
+		}
+	}
+	return nil
+}
+
+func (e *env) providerEnv() provider.Env {
+	return provider.Env{Root: e.ws.Root, Logger: e.engine.Logger}
 }
 
 func formatBytes(n int64) string {

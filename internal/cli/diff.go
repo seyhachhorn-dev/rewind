@@ -9,6 +9,8 @@ import (
 
 	"github.com/seyachhorn-dev/rewind/internal/diff"
 	"github.com/seyachhorn-dev/rewind/internal/manifest"
+	"github.com/seyachhorn-dev/rewind/internal/provider"
+	"github.com/seyachhorn-dev/rewind/internal/provider/docker"
 	"github.com/seyachhorn-dev/rewind/internal/snapshot"
 )
 
@@ -48,6 +50,26 @@ Only paths are shown, never file contents, so secrets are not displayed.`,
 			if err != nil {
 				return err
 			}
+			type section struct {
+				title   string
+				changes []provider.Change
+			}
+			var sections []section
+			for name, state := range m.Providers {
+				prov := e.providerByName(name)
+				if prov == nil {
+					continue
+				}
+				changes, err := prov.Diff(ctx, e.providerEnv(), state)
+				if err != nil {
+					warnings = append(warnings, fmt.Sprintf("%s: could not compare: %v", name, err))
+					continue
+				}
+				if len(changes) > 0 {
+					sections = append(sections, section{providerTitle(name), changes})
+				}
+			}
+
 			var drift []string
 			if repo != nil && m.Git != nil {
 				if cur, err := repo.Status(ctx); err == nil {
@@ -57,10 +79,17 @@ Only paths are shown, never file contents, so secrets are not displayed.`,
 
 			var b strings.Builder
 			fmt.Fprintf(&b, "WORKSPACE DIFF  %s (%s) → current\n\n", snap.Name, snap.ShortID())
-			if len(res.Changes) == 0 && len(drift) == 0 {
+			if len(res.Changes) == 0 && len(drift) == 0 && len(sections) == 0 {
 				b.WriteString("No differences.\n")
 			} else {
 				writeSummary(&b, res.Changes)
+				for _, sec := range sections {
+					fmt.Fprintf(&b, "%s:\n", sec.title)
+					for _, c := range sec.changes {
+						fmt.Fprintf(&b, "  %s: %s\n", c.Subject, c.Detail)
+					}
+					b.WriteString("\n")
+				}
 				if len(drift) > 0 {
 					b.WriteString("Git:\n")
 					for _, d := range drift {
@@ -154,6 +183,13 @@ func writeDiffNotes(b *strings.Builder, res diff.Result, warnings []string) {
 	for _, w := range warnings {
 		fmt.Fprintf(b, "\nWarning: %s\n", w)
 	}
+}
+
+func providerTitle(name string) string {
+	if name == docker.Name {
+		return "Docker services"
+	}
+	return name
 }
 
 func plural(n int, one, many string) string {

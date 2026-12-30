@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -45,7 +46,11 @@ type Manifest struct {
 	Files     []File    `json:"files"`
 	Skipped   []Skipped `json:"skipped,omitempty"`
 	Git       *Git      `json:"git,omitempty"`
-	Warnings  []string  `json:"warnings,omitempty"`
+	// Providers holds each service provider's captured state, keyed by
+	// provider name (e.g. "docker"). Readers ignore providers they do not
+	// know, so adding providers does not change the manifest format.
+	Providers map[string]json.RawMessage `json:"providers,omitempty"`
+	Warnings  []string                   `json:"warnings,omitempty"`
 }
 
 // FileType distinguishes captured entry kinds.
@@ -223,6 +228,14 @@ func (m *Manifest) Validate() error {
 			return fmt.Errorf("skipped[%d]: %w", i, err)
 		}
 	}
+	for name, state := range m.Providers {
+		if !providerNameRE.MatchString(name) {
+			return fmt.Errorf("invalid provider name %q", name)
+		}
+		if !json.Valid(state) {
+			return fmt.Errorf("provider %q: state is not valid JSON", name)
+		}
+	}
 	if m.Git != nil {
 		for i, c := range m.Git.Changes {
 			if err := ValidPath(c.Path); err != nil {
@@ -235,6 +248,8 @@ func (m *Manifest) Validate() error {
 	}
 	return nil
 }
+
+var providerNameRE = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
 // ValidPath reports whether p is a clean, relative, slash-separated path
 // that stays inside the workspace.

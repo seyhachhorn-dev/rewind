@@ -4,7 +4,7 @@ This document describes the architecture as it exists today. It also
 records the decisions and risks that will shape the next phases. Update it
 whenever a decision changes.
 
-## Current layout (Phase 3)
+## Current layout (Phase 4)
 
 ```text
 cmd/rewind/              main(): calls cli.Execute and exits with its code
@@ -15,6 +15,8 @@ internal/
   snapshot/              Engine: Save / SaveRecovery / Load / Verify; shared capture rules
   provider/filesystem/   Scan (decide what to capture) + Store (hash and store content)
   provider/git/          git CLI: HEAD, branch, porcelain v2 status, staged blobs, ignore rules
+  provider/              service provider interface (Provider + optional Restorer)
+  provider/docker/       Docker Compose: service config, state, health; start/stop on restore
   manifest/              snapshot manifest format and validation
   pathmatch/             gitignore-like patterns for config rules
   storage/blob/          content-addressable blob store (SHA-256)
@@ -32,15 +34,59 @@ Dependency direction: `cli` → `snapshot` → providers → `manifest`,
 `storage/*`. Lower packages never import higher ones. See
 [STORAGE_DESIGN.md](STORAGE_DESIGN.md) for the on-disk format.
 
-### Why there is no `Provider` interface yet
+### Service providers
 
-The filesystem and Git providers are called directly by `snapshot.Engine`.
-Their shapes differ: Git supplies *ignore rules* that the filesystem scan
-consumes, and its output is metadata plus staged blobs rather than files.
-An interface extracted from two dissimilar implementations would be a
-guess. Docker (Phase 4) is the third provider. That is when the common
-`Detect / Capture / PlanRestore / Restore / Verify` shape will be visible
-and worth extracting.
+Files and Git are the core of every snapshot; the snapshot and restore
+engines are built around them and they are not providers. State *outside*
+the files (Docker Compose services now; PostgreSQL, Redis, … later) comes
+from **service providers** (`internal/provider`):
+
+```go
+type Provider interface {          // every provider
+    Name() string                  // manifest key, e.g. "docker"
+    Detect(ctx, env) (bool, error) // cheap, no network
+    Capture(ctx, env) (json.RawMessage, []string, error) // never secrets
+    Describe(state) ([]string, error)
+    Diff(ctx, env, state) ([]Change, error)
+}
+type Restorer interface {          // optional, detected by type assertion
+    PlanRestore(ctx, env, state) (Plan, error)
+    Apply(ctx, env, []Step) []Result // verifies its own outcome
+}
+```
+
+Each provider's state is stored as an opaque JSON section,
+`manifest.providers[name]`. Readers ignore providers they don't know, so new
+providers don't change the manifest format. A provider failure is a
+warning; it never fails a save or marks it partial, because files and Git
+were still captured fully. Restore plans provider steps every time (so dry
+runs show them) but applies them only with `--services`, and only *after*
+files, so restored configuration is what services start with.
+
+The interface was extracted only when the third kind of state arrived.
+With just files and Git (which differ structurally: Git supplies ignore
+rules that the file scan consumes), an interface would have been a guess.
+
+### Docker Compose provider
+
+- Uses the `docker compose` CLI (`config`, `ps --all`, `images`, all with
+  `--format json`). The Docker Go SDK does not implement Compose.
+- **Secrets:** `docker compose config` interpolates `.env` values into its
+  output. The provider decodes an allow-list of fields only (image, build,
+  ports, healthcheck), never `environment`, `secrets` or `configs`. Tests
+  assert that interpolated values never reach captured state.
+- Records per service: image ref, image ID, ports, healthcheck presence,
+  container state and health. If the daemon is unreachable, the compose
+  configuration is still recorded and runtime state is marked unknown.
+- Restore runs only `docker stop <id>` and
+  `docker compose up --detach --pull never --wait <services>`: stops first
+  (to free ports), then starts, then verifies running/healthy with a fresh
+  capture. It never runs `down`, `rm`, `--remove-orphans` or `-v`, never
+  removes volumes or images, and never pulls. Image drift (same tag, different
+  build) is reported, not rolled back.
+- Stopped containers left behind by restore are not reported as
+  differences. Running ones are.
+- Volume *data* is not captured; database content is Phase 5.
 
 ### Deviations from the original proposal
 
@@ -54,7 +100,8 @@ needs it:
 |---|---|---|
 | `discovery` | merged into `workspace` | Detection is ~100 lines; split later only if providers need it independently |
 | `storage/blob`, `storage/metadata` | Phase 2 ✅ | Migrations are embedded with `//go:embed` inside `storage/metadata`, not a top-level `migrations/` dir, so the binary stays self-contained |
-| `provider/filesystem`, `provider/git` | Phase 2 ✅ | Concrete packages; interface deferred to Phase 4 (see above) |
+| `provider/filesystem`, `provider/git` | Phase 2 ✅ | Core capture, not service providers (see above) |
+| `provider`, `provider/docker` | Phase 4 ✅ | Service provider interface and Docker Compose |
 | `snapshot` | Phase 2 ✅ | |
 | `diff`, `restore` | Phase 3 ✅ | |
 | `app` | when a second front-end (daemon/API) exists | Until then `cli` calls domain packages directly |
@@ -166,10 +213,9 @@ directory within it.
 5. **SQLite driver: decided, `modernc.org/sqlite`** (pure Go, static
    `CGO_ENABLED=0` builds). The cost is a larger binary and somewhat slower
    queries than cgo SQLite, which is irrelevant at our query volume.
-6. **Docker integration.** The Docker Go SDK does *not* implement Compose,
-   and its dependency tree is large. For Compose projects, shelling out to
-   `docker compose config --format json` / `ps --format json` is more
-   faithful and much lighter. Revisit the "Docker Go SDK" choice in Phase 4.
+6. **Docker integration: implemented with the `docker compose` CLI**, not
+   the SDK (see above). Compose JSON output differs between versions (arrays
+   vs one object per line); the parser accepts both.
 7. **PostgreSQL.** The `pg_dump` client version must be at least the server
    version. For Compose-managed databases, run `pg_dump` inside the
    container (`docker compose exec`) to avoid the mismatch. Only operate on

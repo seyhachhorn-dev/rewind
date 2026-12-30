@@ -7,8 +7,8 @@ Rewind is built in phases. Other docs refer to these phase numbers.
 | 1 | Foundation: CLI, config, XDG storage, `init`, `version` | ✅ v0.1.0 |
 | 2 | File and Git snapshots: blob store, metadata DB, `save`, `list`, `inspect`, `delete`, `status` | ✅ v0.1.0 |
 | 3 | Comparison and restore: `diff`, `restore` (dry run, recovery snapshots, verification) | ✅ v0.1.0 |
-| 4 | Docker Compose: capture Compose config and service state; provider interface | next |
-| 5 | PostgreSQL: logical backups of explicitly configured local databases | |
+| 4 | Docker Compose: capture Compose config and service state; provider interface | ✅ |
+| 5 | PostgreSQL: logical backups of explicitly configured local databases | next |
 | 6 | Storage: pack files, compression, garbage collection, retention, encryption of opted-in secrets | |
 | 7 | Context switching: `rewind switch`, managed services, port-conflict detection | |
 | 8 | AI coding agent workflows: automatic pre-agent checkpoints, selective rollback, hooks | |

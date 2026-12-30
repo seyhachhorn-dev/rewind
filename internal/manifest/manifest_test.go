@@ -1,6 +1,7 @@
 package manifest
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -44,19 +45,21 @@ func TestRoundTrip(t *testing.T) {
 
 func TestValidateRejects(t *testing.T) {
 	tests := map[string]func(m *Manifest){
-		"newer format":     func(m *Manifest) { m.Format = Format + 1 },
-		"bad status":       func(m *Manifest) { m.Status = "done" },
-		"traversal":        func(m *Manifest) { m.Files[1].Path = "../etc/passwd" },
-		"absolute":         func(m *Manifest) { m.Files[1].Path = "/etc/passwd" },
-		"unclean":          func(m *Manifest) { m.Files[1].Path = "a/./b" },
-		"unsorted":         func(m *Manifest) { m.Files[0], m.Files[1] = m.Files[1], m.Files[0] },
-		"bad hash":         func(m *Manifest) { m.Files[1].Hash = "../x" },
-		"setuid mode":      func(m *Manifest) { m.Files[1].Mode |= 1 << 23 },
-		"symlink no tgt":   func(m *Manifest) { m.Files[0].Target = "" },
-		"unknown type":     func(m *Manifest) { m.Files[1].Type = "device" },
-		"git traversal":    func(m *Manifest) { m.Git.Changes[0].Path = "../x" },
-		"git bad hash":     func(m *Manifest) { m.Git.Changes[0].IndexHash = "zz" },
-		"skipped absolute": func(m *Manifest) { m.Skipped = []Skipped{{Path: "/x", Reason: SkipSensitive}} },
+		"newer format":      func(m *Manifest) { m.Format = Format + 1 },
+		"bad status":        func(m *Manifest) { m.Status = "done" },
+		"traversal":         func(m *Manifest) { m.Files[1].Path = "../etc/passwd" },
+		"absolute":          func(m *Manifest) { m.Files[1].Path = "/etc/passwd" },
+		"unclean":           func(m *Manifest) { m.Files[1].Path = "a/./b" },
+		"unsorted":          func(m *Manifest) { m.Files[0], m.Files[1] = m.Files[1], m.Files[0] },
+		"bad hash":          func(m *Manifest) { m.Files[1].Hash = "../x" },
+		"setuid mode":       func(m *Manifest) { m.Files[1].Mode |= 1 << 23 },
+		"symlink no tgt":    func(m *Manifest) { m.Files[0].Target = "" },
+		"unknown type":      func(m *Manifest) { m.Files[1].Type = "device" },
+		"git traversal":     func(m *Manifest) { m.Git.Changes[0].Path = "../x" },
+		"git bad hash":      func(m *Manifest) { m.Git.Changes[0].IndexHash = "zz" },
+		"skipped absolute":  func(m *Manifest) { m.Skipped = []Skipped{{Path: "/x", Reason: SkipSensitive}} },
+		"bad provider":      func(m *Manifest) { m.Providers = map[string]json.RawMessage{"../x": []byte("{}")} },
+		"bad provider json": func(m *Manifest) { m.Providers = map[string]json.RawMessage{"docker": []byte("{")} },
 	}
 	for name, mutate := range tests {
 		t.Run(name, func(t *testing.T) {

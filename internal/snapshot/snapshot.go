@@ -5,6 +5,7 @@ package snapshot
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -17,6 +18,7 @@ import (
 	"github.com/seyachhorn-dev/rewind/internal/lock"
 	"github.com/seyachhorn-dev/rewind/internal/manifest"
 	"github.com/seyachhorn-dev/rewind/internal/pathmatch"
+	"github.com/seyachhorn-dev/rewind/internal/provider"
 	"github.com/seyachhorn-dev/rewind/internal/provider/filesystem"
 	"github.com/seyachhorn-dev/rewind/internal/provider/git"
 	"github.com/seyachhorn-dev/rewind/internal/storage/blob"
@@ -31,6 +33,8 @@ type Engine struct {
 	Version string // recorded in manifests
 	Logger  *slog.Logger
 	Now     func() time.Time // injectable for tests; defaults to time.Now
+	// Providers capture service state (e.g. Docker Compose) alongside files.
+	Providers []provider.Provider
 }
 
 var nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
@@ -202,6 +206,33 @@ func (e *Engine) save(ctx context.Context, ws metadata.Workspace, cfg config.Pro
 	}
 	if stored.Incomplete && len(stored.Warnings) == 0 {
 		partial("some files could not be read; see skipped entries")
+	}
+
+	// Service providers. Their failures are reported as warnings but do not
+	// mark the snapshot partial: files and Git, the core of the snapshot,
+	// were captured fully.
+	penv := provider.Env{Root: ws.Root, Logger: e.Logger}
+	for _, p := range e.Providers {
+		ok, err := p.Detect(ctx, penv)
+		if err != nil {
+			m.Warnings = append(m.Warnings, fmt.Sprintf("%s: detection failed: %v", p.Name(), err))
+			continue
+		}
+		if !ok {
+			continue
+		}
+		state, warnings, err := p.Capture(ctx, penv)
+		for _, w := range warnings {
+			m.Warnings = append(m.Warnings, p.Name()+": "+w)
+		}
+		if err != nil {
+			m.Warnings = append(m.Warnings, fmt.Sprintf("%s: state not captured: %v", p.Name(), err))
+			continue
+		}
+		if m.Providers == nil {
+			m.Providers = map[string]json.RawMessage{}
+		}
+		m.Providers[p.Name()] = state
 	}
 
 	m.Sort()

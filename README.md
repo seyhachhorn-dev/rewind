@@ -49,6 +49,9 @@ rewind restore before-agent          # prints: To undo: rewind restore recovery-
 
 Restore rewrites modified and deleted files, deletes files created since
 the snapshot (`--keep-new` keeps them), and reverts permission changes.
+With `--services` it also starts and stops Compose services to match the
+snapshot. It only runs `docker compose up` and `docker stop`, never removes
+containers, volumes or images, and never pulls images.
 It never touches ignored, excluded, or sensitive files, or Git branches,
 HEAD, and the staging area; it reports Git drift instead. Before changing
 anything it verifies the snapshot and saves a recovery snapshot, so every
@@ -71,6 +74,9 @@ characters. Names may contain letters, digits, `.`, `_` and `-`.
 - File modes and symlinks (recorded, never followed).
 - Git branch, HEAD, upstream, and per-file staged/unstaged status, plus the
   staged version of each staged file.
+- Docker Compose services (if the workspace root has a compose file): each
+  service's image, ports, and whether it was running and healthy.
+  Environment values from the compose file or `.env` are never recorded.
 
 Files are captured one after another, not as an atomic point-in-time
 copy. If a file changes mid-capture, the snapshot is marked **partial** and
