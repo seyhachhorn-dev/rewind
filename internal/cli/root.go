@@ -65,6 +65,11 @@ and (in later releases) Docker services and local databases.`,
 	root.AddCommand(
 		newVersionCommand(),
 		newInitCommand(g),
+		newStatusCommand(g),
+		newSaveCommand(g),
+		newListCommand(g),
+		newInspectCommand(g),
+		newDeleteCommand(g),
 	)
 	return root
 }

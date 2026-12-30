@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,7 +15,15 @@ import (
 // run executes the CLI in-process with isolated HOME and XDG directories.
 func run(t *testing.T, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
+	return runWithInput(t, nil, args...)
+}
+
+func runWithInput(t *testing.T, in io.Reader, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
 	cmd := NewRootCommand()
+	if in != nil {
+		cmd.SetIn(in)
+	}
 	var out, errOut bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&errOut)
@@ -30,7 +39,9 @@ func isolate(t *testing.T) (home, project string) {
 	home = t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("XDG_STATE_HOME", "")
 	t.Setenv(EnvAllowRoot, "")
+	t.Setenv("GIT_CEILING_DIRECTORIES", home)
 	project = filepath.Join(home, "projects", "app")
 	if err := os.MkdirAll(project, 0o755); err != nil {
 		t.Fatal(err)

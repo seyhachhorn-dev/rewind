@@ -35,24 +35,26 @@ and changes nothing.`,
 				dir = args[0]
 			}
 
-			dirs, err := xdg.Resolve()
-			if err != nil {
-				return err
-			}
 			home, err := os.UserHomeDir()
 			if err != nil {
 				return err
 			}
-			if err := xdg.EnsurePrivateDir(dirs.Data); err != nil {
+			dirs, db, err := openStorage(cmd.Context())
+			if err != nil {
 				return err
 			}
-			g.logger.Debug("data directory ready", "path", dirs.Data)
+			defer db.Close()
+			g.logger.Debug("storage ready", "data", dirs.Data)
 
 			res, err := workspace.Init(dir, workspace.Options{HomeDir: home, DataDir: dirs.Data})
 			if err != nil {
 				return err
 			}
-			g.logger.Debug("workspace init finished", "root", res.Root, "created", res.Created)
+			ws, registered, err := db.EnsureWorkspace(cmd.Context(), res.Root)
+			if err != nil {
+				return err
+			}
+			g.logger.Debug("workspace init finished", "root", res.Root, "created", res.Created, "id", ws.ID, "registered", registered)
 
 			return printInitResult(cmd.OutOrStdout(), res, dirs)
 		},
@@ -96,7 +98,8 @@ func printInitResult(w io.Writer, res workspace.InitResult, dirs xdg.Dirs) error
 
 	if res.Created {
 		b.WriteString("\nFiles matching snapshot.sensitive (such as .env) are never captured\n")
-		b.WriteString("unless you opt in via snapshot.include. Review the config before saving.\n")
+		b.WriteString("unless you opt in via snapshot.include. Review the config, then run:\n")
+		b.WriteString("  rewind save <name>\n")
 	}
 	_, err = io.WriteString(w, b.String())
 	return err

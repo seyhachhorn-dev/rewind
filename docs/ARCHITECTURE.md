@@ -4,22 +4,41 @@ This document describes the architecture as it exists today. It also
 records the decisions and risks that will shape the next phases. Update it
 whenever a decision changes.
 
-## Current layout (Phase 1)
+## Current layout (Phase 2)
 
 ```text
-cmd/rewind/          main(): calls cli.Execute and exits with its code
+cmd/rewind/              main(): calls cli.Execute and exits with its code
 internal/
-  cli/               Cobra commands: parse flags, call packages, format output
-  buildinfo/         version, commit, build date (ldflags + embedded VCS info)
-  xdg/               XDG base directory resolution; private dir creation
-  config/            .rewind/config.yaml schema, defaults, strict parsing
-  workspace/         workspace init, root discovery, project detection
-  fsutil/            crash-safe file primitives (atomic no-clobber create)
-  logging/           slog setup; logs to stderr, results to stdout
+  cli/                   Cobra commands: parse flags, call packages, format output
+  snapshot/              Engine: Save / Load / Verify; coordinates everything below
+  provider/filesystem/   Scan (decide what to capture) + Store (hash and store content)
+  provider/git/          git CLI: HEAD, branch, porcelain v2 status, staged blobs, ignore rules
+  manifest/              snapshot manifest format and validation
+  pathmatch/             gitignore-like patterns for config rules
+  storage/blob/          content-addressable blob store (SHA-256)
+  storage/metadata/      SQLite registry and snapshot index, embedded migrations
+  lock/                  flock(2) per-workspace locks
+  workspace/             workspace init, root discovery, project detection
+  config/                .rewind/config.yaml schema, defaults, strict parsing
+  xdg/                   XDG base directories; private dir creation
+  fsutil/                crash-safe no-clobber file create
+  logging/               slog setup; logs to stderr, results to stdout
+  buildinfo/             version, commit, build date
 ```
 
-Dependency direction: `cli` → `workspace` → `config`, `fsutil`. Lower
-packages never import `cli`, and nothing imports `cmd`.
+Dependency direction: `cli` → `snapshot` → providers → `manifest`,
+`storage/*`. Lower packages never import higher ones. See
+[STORAGE_DESIGN.md](STORAGE_DESIGN.md) for the on-disk format.
+
+### Why there is no `Provider` interface yet
+
+The filesystem and Git providers are called directly by `snapshot.Engine`.
+Their shapes differ: Git supplies *ignore rules* that the filesystem scan
+consumes, and its output is metadata plus staged blobs rather than files.
+An interface extracted from two dissimilar implementations would be a
+guess. Docker (Phase 4) is the third provider. That is when the common
+`Detect / Capture / PlanRestore / Restore / Verify` shape will be visible
+and worth extracting.
 
 ### Deviations from the original proposal
 
@@ -32,9 +51,10 @@ needs it:
 | Package | Arrives in | Notes |
 |---|---|---|
 | `discovery` | merged into `workspace` | Detection is ~100 lines; split later only if providers need it independently |
-| `storage/blob`, `storage/metadata` | Phase 2 | SQLite schema migrations will be embedded with `//go:embed` inside `storage/metadata`, not a top-level `migrations/` dir, so the binary stays self-contained |
-| `provider` (+ `filesystem`, `git`) | Phase 2 | Interface designed against two real providers, not guessed up front |
-| `snapshot`, `diff`, `restore` | Phases 2–3 | |
+| `storage/blob`, `storage/metadata` | Phase 2 ✅ | Migrations are embedded with `//go:embed` inside `storage/metadata`, not a top-level `migrations/` dir, so the binary stays self-contained |
+| `provider/filesystem`, `provider/git` | Phase 2 ✅ | Concrete packages; interface deferred to Phase 4 (see above) |
+| `snapshot` | Phase 2 ✅ | |
+| `diff`, `restore` | Phase 3 | |
 | `app` | when a second front-end (daemon/API) exists | Until then `cli` calls domain packages directly |
 | `tests/integration` | Phase 2 | Builds the binary and runs it against fixture repos |
 
@@ -63,10 +83,10 @@ main
 
 ### Key decisions
 
-- **Workspace registration is deferred to Phase 2.** A registry needs
-  durable storage. Building a throwaway JSON registry now would mean
-  writing a migration to SQLite a few weeks later. In Phase 1 a workspace is
-  identified purely by its `.rewind/config.yaml` marker.
+- **Workspace registry (Phase 2).** `init` registers the canonical root in
+  SQLite under a random ID. Commands also register on first use, which
+  covers Phase 1 workspaces and reset data directories. Moving a project
+  currently creates a new registration; a `relink` command is future work.
 - **`config.yaml` is shareable.** It holds only exclusion and inclusion rules,
   so teams can commit it. Machine-local identity (workspace ID, snapshot
   index) will live in the data directory. This avoids ID collisions when a
@@ -78,8 +98,15 @@ main
   creation happen as one atomic step.
 - **Canonical paths everywhere.** All boundary checks compare
   symlink-resolved absolute paths.
-- **No Git CLI in Phase 1.** Detection only checks whether `.git` exists. The
-  Git provider (Phase 2) will shell out to `git` for authoritative state.
+- **Git via the CLI, hardened.** Every call passes `-c core.fsmonitor=false`,
+  because a repository's config could otherwise make `git status` execute a
+  hook. It also sets `GIT_OPTIONAL_LOCKS=0`, so Rewind never takes
+  `index.lock` away from your editor, plus `GIT_TERMINAL_PROMPT=0` and `LC_ALL=C`.
+- **What gets captured.** Tracked plus untracked files, minus `.gitignore`,
+  `snapshot.exclude`, and `snapshot.sensitive`. `snapshot.include` overrides
+  all of them and the size limit. `.git/` is never captured as files. Symlinks
+  are recorded (target string), never followed. Sockets, FIFOs and devices
+  are skipped and reported.
 
 ## Technical risks for later phases
 
@@ -103,9 +130,9 @@ main
 4. **Performance on large trees.** Re-hashing every file on every save is
    O(total bytes). Mitigation (later): a stat cache keyed on
    (path, size, mtime, inode, ctime), like Git's index.
-5. **SQLite driver.** `mattn/go-sqlite3` needs cgo and breaks
-   `CGO_ENABLED=0` static builds. `modernc.org/sqlite` is pure Go. Decide in
-   Phase 2. The current lean is modernc, for simple distribution.
+5. **SQLite driver: decided, `modernc.org/sqlite`** (pure Go, static
+   `CGO_ENABLED=0` builds). The cost is a larger binary and somewhat slower
+   queries than cgo SQLite, which is irrelevant at our query volume.
 6. **Docker integration.** The Docker Go SDK does *not* implement Compose,
    and its dependency tree is large. For Compose projects, shelling out to
    `docker compose config --format json` / `ps --format json` is more
@@ -118,12 +145,10 @@ main
    (`config/local.json`) will be captured. The docs must be explicit about
    this. Encryption key management (OS keyring vs passphrase-derived key)
    is a Phase 6 design decision.
-9. **Workspace identity.** Path-based identity breaks when a project is
-   moved. Phase 2 must decide whether a random ID lives in the registry
-   (keyed by path, re-linkable) or somewhere else.
-10. **Concurrency.** Two `rewind save` / `restore` runs on one workspace must
-    not interleave. Use `flock(2)` on a lock file in `$XDG_STATE_HOME/rewind`
-    (Phase 2).
+9. **Workspace identity.** Random ID in the registry, keyed by root path.
+   Moving a project orphans its snapshots until a `relink` command exists.
+10. **Concurrency: done.** `flock(2)` per workspace in `$XDG_STATE_HOME/rewind`.
+    The kernel releases the lock on crash, so there are no stale lock files.
 11. **Name collision.** Claude Code has a built-in `/rewind` checkpoint
     command, and other "rewind" projects exist. That's acceptable for a CLI
     binary, but check package-manager and GitHub namespace availability

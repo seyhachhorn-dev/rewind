@@ -1,0 +1,61 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/seyachhorn-dev/rewind/internal/provider/git"
+)
+
+func newStatusCommand(g *globals) *cobra.Command {
+	return &cobra.Command{
+		Use:   "status",
+		Short: "Show the current workspace and its latest snapshot",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ctx := cmd.Context()
+			e, err := openWorkspace(ctx, g)
+			if err != nil {
+				return err
+			}
+			defer e.close()
+
+			var b strings.Builder
+			fmt.Fprintf(&b, "Workspace: %s\n", e.ws.Root)
+
+			repo, err := git.Open(ctx, e.ws.Root)
+			switch {
+			case errors.Is(err, git.ErrNotRepo):
+				b.WriteString("Git:       not a Git repository\n")
+			case err != nil:
+				fmt.Fprintf(&b, "Git:       unavailable (%v)\n", err)
+			default:
+				st, err := repo.Status(ctx)
+				if err != nil {
+					fmt.Fprintf(&b, "Git:       unavailable (%v)\n", err)
+				} else {
+					staged, unstaged := countChanges(st)
+					fmt.Fprintf(&b, "Git:       %s (%d staged, %d unstaged)\n", gitSummary(st.Branch, st.Head), staged, unstaged)
+				}
+			}
+
+			snaps, err := e.db.ListSnapshots(ctx, e.ws.ID)
+			if err != nil {
+				return err
+			}
+			if len(snaps) == 0 {
+				b.WriteString("Snapshots: none (create one with: rewind save <name>)\n")
+			} else {
+				latest := snaps[0]
+				fmt.Fprintf(&b, "Snapshots: %d\n", len(snaps))
+				fmt.Fprintf(&b, "Latest:    %s (%s, %s, %s)\n", latest.Name, latest.ShortID(), formatTime(latest.CreatedAt), latest.Status)
+			}
+			fmt.Fprintf(&b, "Storage:   %s\n", e.dirs.Data)
+			_, err = fmt.Fprint(cmd.OutOrStdout(), b.String())
+			return err
+		},
+	}
+}

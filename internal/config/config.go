@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/seyachhorn-dev/rewind/internal/pathmatch"
 )
 
 const (
@@ -39,8 +41,12 @@ type Snapshot struct {
 	// Sensitive lists paths that may contain secrets. They are never
 	// captured unless they also match an entry in Include.
 	Sensitive []string `yaml:"sensitive"`
-	// Include explicitly opts paths back in, including sensitive ones.
+	// Include explicitly opts paths back in. It overrides Exclude,
+	// Sensitive, .gitignore, and MaxFileSizeMB.
 	Include []string `yaml:"include"`
+	// MaxFileSizeMB skips larger files unless they are included. 0 means
+	// no limit.
+	MaxFileSizeMB int64 `yaml:"max_file_size_mb"`
 }
 
 // Default returns the configuration written by `rewind init`.
@@ -75,7 +81,8 @@ func Default() Project {
 				"*.tfstate",
 				"*.tfstate.*",
 			},
-			Include: []string{},
+			Include:       []string{},
+			MaxFileSizeMB: 100,
 		},
 	}
 }
@@ -83,9 +90,17 @@ func Default() Project {
 const header = `# Rewind workspace configuration.
 # This file contains no secrets and is safe to commit.
 #
-# snapshot.exclude    paths never captured (generated or bulky files)
-# snapshot.sensitive  paths that may hold secrets; never captured by default
-# snapshot.include    explicit opt-ins; overrides exclude and sensitive
+# Files ignored by .gitignore are not captured either.
+#
+# snapshot.exclude           paths never captured (generated or bulky files)
+# snapshot.sensitive         paths that may hold secrets; never captured by default
+# snapshot.include           explicit opt-ins; overrides everything above
+# snapshot.max_file_size_mb  larger files are skipped unless included (0 = no limit)
+#
+# Patterns: "name" matches at any depth, "dir/" matches directories only,
+# "a/b" or "/a" is anchored to the workspace root, "**" spans directories.
+# Omitted keys use the built-in defaults; write "sensitive: []" to disable
+# the default secret patterns.
 #
 `
 
@@ -120,8 +135,12 @@ func Load(path string) (Project, error) {
 // Parse decodes and validates configuration bytes. Unknown keys are
 // rejected so that typos such as "exlude" fail loudly instead of silently
 // capturing files the user meant to exclude.
+//
+// Omitted keys keep their default values, so deleting a key never silently
+// disables a safety default such as the sensitive patterns.
 func Parse(data []byte) (Project, error) {
-	var cfg Project
+	cfg := Default()
+	cfg.Version = 0 // must be stated explicitly
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&cfg); err != nil {
@@ -156,6 +175,12 @@ func (p Project) Validate() error {
 				return fmt.Errorf("%s[%d] is empty", field, i)
 			}
 		}
+		if _, err := pathmatch.Compile(patterns); err != nil {
+			return fmt.Errorf("%s: %w", field, err)
+		}
+	}
+	if p.Snapshot.MaxFileSizeMB < 0 {
+		return fmt.Errorf("snapshot.max_file_size_mb must be >= 0, got %d", p.Snapshot.MaxFileSizeMB)
 	}
 	return nil
 }

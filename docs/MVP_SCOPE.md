@@ -9,11 +9,11 @@ for a single workspace on Linux.
 |---|---|---|
 | `rewind version` | 1 | done |
 | `rewind init [path]` | 1 | done |
-| `rewind status` | 2 | |
-| `rewind save <name>` | 2 | |
-| `rewind list` | 2 | |
-| `rewind inspect <snapshot>` | 2 | |
-| `rewind delete <snapshot>` | 2 | |
+| `rewind status` | 2 | done |
+| `rewind save <name>` | 2 | done |
+| `rewind list` | 2 | done |
+| `rewind inspect <snapshot>` | 2 | done |
+| `rewind delete <snapshot>` | 2 | done |
 | `rewind diff <snapshot>` | 3 | |
 | `rewind restore <snapshot> --dry-run` | 3 | |
 | `rewind restore <snapshot>` | 3 | |

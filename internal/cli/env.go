@@ -1,0 +1,132 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/seyachhorn-dev/rewind/internal/buildinfo"
+	"github.com/seyachhorn-dev/rewind/internal/config"
+	"github.com/seyachhorn-dev/rewind/internal/snapshot"
+	"github.com/seyachhorn-dev/rewind/internal/storage/blob"
+	"github.com/seyachhorn-dev/rewind/internal/storage/metadata"
+	"github.com/seyachhorn-dev/rewind/internal/workspace"
+	"github.com/seyachhorn-dev/rewind/internal/xdg"
+)
+
+// env is everything a workspace command needs. Call close when done.
+type env struct {
+	dirs   xdg.Dirs
+	db     *metadata.DB
+	ws     metadata.Workspace
+	cfg    config.Project
+	engine *snapshot.Engine
+}
+
+func (e *env) close() { e.db.Close() }
+
+// openStorage prepares the data and state directories and opens the
+// metadata database.
+func openStorage(ctx context.Context) (xdg.Dirs, *metadata.DB, error) {
+	dirs, err := xdg.Resolve()
+	if err != nil {
+		return dirs, nil, err
+	}
+	for _, d := range []string{dirs.Data, dirs.State} {
+		if err := xdg.EnsurePrivateDir(d); err != nil {
+			return dirs, nil, err
+		}
+	}
+	db, err := metadata.Open(ctx, filepath.Join(dirs.Data, "metadata.db"))
+	return dirs, db, err
+}
+
+// openWorkspace finds the workspace containing the current directory and
+// opens storage for it.
+func openWorkspace(ctx context.Context, g *globals) (*env, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return nil, err
+	}
+	root, err := workspace.FindRoot(cwd)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := config.Load(filepath.Join(root, config.DirName, config.FileName))
+	if err != nil {
+		return nil, err
+	}
+	dirs, db, err := openStorage(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// Workspaces initialized before the registry existed, or whose data
+	// directory was reset, are registered on first use.
+	ws, _, err := db.EnsureWorkspace(ctx, root)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	blobs, err := blob.Open(dirs.Data)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &env{
+		dirs: dirs, db: db, ws: ws, cfg: cfg,
+		engine: &snapshot.Engine{
+			DB:      db,
+			Blobs:   blobs,
+			LockDir: dirs.State,
+			Version: buildinfo.Get().Version,
+			Logger:  g.logger,
+		},
+	}, nil
+}
+
+func formatBytes(n int64) string {
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	div, exp := int64(unit), 0
+	for m := n / unit; m >= unit; m /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
+}
+
+func formatTime(t time.Time) string { return t.Local().Format("2006-01-02 15:04:05") }
+
+func shortHash(h string) string {
+	if len(h) > 7 {
+		return h[:7]
+	}
+	return h
+}
+
+// gitSummary renders "main @ 1a2b3c4" style descriptions.
+func gitSummary(branch, head string) string {
+	switch {
+	case head == "" && branch == "":
+		return "no commits"
+	case head == "":
+		return branch + " (no commits yet)"
+	case branch == "":
+		return "detached @ " + shortHash(head)
+	default:
+		return branch + " @ " + shortHash(head)
+	}
+}
+
+// joinLimited joins up to n items, summarizing the rest.
+func joinLimited(items []string, n int) string {
+	if len(items) <= n {
+		return strings.Join(items, ", ")
+	}
+	return fmt.Sprintf("%s, and %d more", strings.Join(items[:n], ", "), len(items)-n)
+}

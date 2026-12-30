@@ -7,9 +7,9 @@ development workspace state. It goes beyond Git, covering untracked files,
 uncommitted changes, configuration, and (in later releases) Docker
 Compose services and local PostgreSQL databases.
 
-> **Status:** early development (Phase 1, project foundation). Only
-> `rewind version` and `rewind init` work today. Do not rely on Rewind for
-> backups yet.
+> **Status:** early development (Phase 2 of 10). Snapshots can be saved,
+> listed, inspected and deleted, but **restore is not implemented yet**
+> (Phase 3). Do not rely on Rewind for backups yet.
 
 ## Install from source
 
@@ -26,9 +26,30 @@ make install        # or install into $(go env GOPATH)/bin
 
 ```bash
 cd my-project
-rewind init         # creates .rewind/config.yaml
-rewind version
+rewind init                          # creates .rewind/config.yaml
+rewind save before-ai-agent          # snapshot files + Git state
+rewind list                          # all snapshots in this workspace
+rewind inspect before-ai-agent       # details; --files, --verify
+rewind status                        # workspace, Git, latest snapshot
+rewind delete before-ai-agent        # asks for confirmation (or --yes)
 ```
+
+Snapshots are referenced by name or by an ID prefix of at least 4
+characters. Names may contain letters, digits, `.`, `_` and `-`.
+
+### What a snapshot contains
+
+- Tracked and untracked files, except those matched by `.gitignore`,
+  `snapshot.exclude` (e.g. `node_modules/`), or `snapshot.sensitive`
+  (e.g. `.env`). Files larger than `snapshot.max_file_size_mb` (100) are
+  skipped. `snapshot.include` overrides all of these.
+- File modes and symlinks (recorded, never followed).
+- Git branch, HEAD, upstream, and per-file staged/unstaged status, plus the
+  staged version of each staged file.
+
+Files are captured one after another, not as an atomic point-in-time
+copy. If a file changes mid-capture, the snapshot is marked **partial** and
+the save output says which file.
 
 `rewind init` is safe to run more than once. It refuses to initialize your
 home directory, the filesystem root, a directory inside another workspace,
