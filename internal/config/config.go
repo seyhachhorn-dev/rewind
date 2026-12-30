@@ -1,0 +1,161 @@
+// Package config defines the per-workspace configuration stored in
+// .rewind/config.yaml.
+package config
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
+)
+
+const (
+	// DirName is the per-workspace directory that marks a workspace root.
+	DirName = ".rewind"
+	// FileName is the configuration file inside DirName.
+	FileName = "config.yaml"
+	// SchemaVersion is the config format version this binary writes and
+	// understands. Bump it only for incompatible changes and add a migration.
+	SchemaVersion = 1
+)
+
+// Project is the configuration of a single workspace. It contains only
+// settings that are safe to commit and share with a team; machine-specific
+// state (workspace IDs, snapshot metadata) lives in the user's data directory.
+type Project struct {
+	Version  int      `yaml:"version"`
+	Snapshot Snapshot `yaml:"snapshot"`
+}
+
+// Snapshot controls which files are captured. Pattern matching semantics
+// (gitignore-style) are implemented together with snapshot capture.
+type Snapshot struct {
+	// Exclude lists generated or bulky paths that are never captured.
+	Exclude []string `yaml:"exclude"`
+	// Sensitive lists paths that may contain secrets. They are never
+	// captured unless they also match an entry in Include.
+	Sensitive []string `yaml:"sensitive"`
+	// Include explicitly opts paths back in, including sensitive ones.
+	Include []string `yaml:"include"`
+}
+
+// Default returns the configuration written by `rewind init`.
+func Default() Project {
+	return Project{
+		Version: SchemaVersion,
+		Snapshot: Snapshot{
+			Exclude: []string{
+				".git/", // captured by the Git provider, not as files
+				"node_modules/",
+				"target/",
+				"dist/",
+				"build/",
+				".venv/",
+				"__pycache__/",
+				".cache/",
+				"coverage/",
+			},
+			Sensitive: []string{
+				".env",
+				".env.*",
+				"*.pem",
+				"*.key",
+				"*.p12",
+				"*.pfx",
+				"id_rsa*",
+				"id_ecdsa*",
+				"id_ed25519*",
+				".netrc",
+				".npmrc",
+				".pypirc",
+				"*.tfstate",
+				"*.tfstate.*",
+			},
+			Include: []string{},
+		},
+	}
+}
+
+const header = `# Rewind workspace configuration.
+# This file contains no secrets and is safe to commit.
+#
+# snapshot.exclude    paths never captured (generated or bulky files)
+# snapshot.sensitive  paths that may hold secrets; never captured by default
+# snapshot.include    explicit opt-ins; overrides exclude and sensitive
+#
+`
+
+// Marshal renders cfg as YAML with an explanatory header.
+func Marshal(cfg Project) ([]byte, error) {
+	var buf bytes.Buffer
+	buf.WriteString(header)
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(cfg); err != nil {
+		return nil, fmt.Errorf("encode config: %w", err)
+	}
+	if err := enc.Close(); err != nil {
+		return nil, fmt.Errorf("encode config: %w", err)
+	}
+	return buf.Bytes(), nil
+}
+
+// Load reads and validates the configuration file at path.
+func Load(path string) (Project, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Project{}, err
+	}
+	cfg, err := Parse(data)
+	if err != nil {
+		return Project{}, fmt.Errorf("%s: %w", path, err)
+	}
+	return cfg, nil
+}
+
+// Parse decodes and validates configuration bytes. Unknown keys are
+// rejected so that typos such as "exlude" fail loudly instead of silently
+// capturing files the user meant to exclude.
+func Parse(data []byte) (Project, error) {
+	var cfg Project
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&cfg); err != nil {
+		if errors.Is(err, io.EOF) {
+			return Project{}, errors.New("config is empty")
+		}
+		return Project{}, fmt.Errorf("parse config: %w", err)
+	}
+	if err := cfg.Validate(); err != nil {
+		return Project{}, err
+	}
+	return cfg, nil
+}
+
+// Validate reports whether cfg is usable by this version of rewind.
+func (p Project) Validate() error {
+	switch {
+	case p.Version == 0:
+		return errors.New("config is missing required field \"version\"")
+	case p.Version > SchemaVersion:
+		return fmt.Errorf("config version %d was written by a newer rewind (this binary supports up to %d); upgrade rewind", p.Version, SchemaVersion)
+	case p.Version < 0:
+		return fmt.Errorf("invalid config version %d", p.Version)
+	}
+	for field, patterns := range map[string][]string{
+		"snapshot.exclude":   p.Snapshot.Exclude,
+		"snapshot.sensitive": p.Snapshot.Sensitive,
+		"snapshot.include":   p.Snapshot.Include,
+	} {
+		for i, pat := range patterns {
+			if strings.TrimSpace(pat) == "" {
+				return fmt.Errorf("%s[%d] is empty", field, i)
+			}
+		}
+	}
+	return nil
+}
