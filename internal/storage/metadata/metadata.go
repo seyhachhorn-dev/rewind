@@ -176,7 +176,14 @@ type Snapshot struct {
 	TotalBytes   int64
 	GitHead      string
 	GitBranch    string
+	Kind         string // KindUser or KindRecovery
 }
+
+// Snapshot kinds.
+const (
+	KindUser     = "user"
+	KindRecovery = "recovery"
+)
 
 // ShortID returns the abbreviated snapshot ID shown to users.
 func (s Snapshot) ShortID() string { return s.ID[:12] }
@@ -193,12 +200,15 @@ func (d *DB) CreateSnapshot(ctx context.Context, s Snapshot, blobs []string) err
 	}
 	defer tx.Rollback() // no-op after Commit
 
+	if s.Kind == "" {
+		s.Kind = KindUser
+	}
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO snapshots (id, workspace_id, name, created_at, status, manifest_hash,
-		                       file_count, total_bytes, git_head, git_branch)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		                       file_count, total_bytes, git_head, git_branch, kind)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		s.ID, s.WorkspaceID, s.Name, formatTime(s.CreatedAt), s.Status, s.ManifestHash,
-		s.FileCount, s.TotalBytes, s.GitHead, s.GitBranch)
+		s.FileCount, s.TotalBytes, s.GitHead, s.GitBranch, s.Kind)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed: snapshots.workspace_id, snapshots.name") {
 			return fmt.Errorf("%q: %w", s.Name, ErrNameTaken)
@@ -226,7 +236,7 @@ func (d *DB) NameExists(ctx context.Context, workspaceID, name string) (bool, er
 	return n > 0, err
 }
 
-const snapshotColumns = `id, workspace_id, name, created_at, status, manifest_hash, file_count, total_bytes, git_head, git_branch`
+const snapshotColumns = `id, workspace_id, name, created_at, status, manifest_hash, file_count, total_bytes, git_head, git_branch, kind`
 
 // ListSnapshots returns a workspace's snapshots, newest first.
 func (d *DB) ListSnapshots(ctx context.Context, workspaceID string) ([]Snapshot, error) {
@@ -312,7 +322,7 @@ func scanSnapshot(r scanner) (Snapshot, error) {
 	var s Snapshot
 	var created string
 	if err := r.Scan(&s.ID, &s.WorkspaceID, &s.Name, &created, &s.Status, &s.ManifestHash,
-		&s.FileCount, &s.TotalBytes, &s.GitHead, &s.GitBranch); err != nil {
+		&s.FileCount, &s.TotalBytes, &s.GitHead, &s.GitBranch, &s.Kind); err != nil {
 		return Snapshot{}, err
 	}
 	var err error

@@ -30,7 +30,7 @@ func TestMigrationsAreIdempotent(t *testing.T) {
 	}
 	defer db2.Close()
 	var v int
-	if err := db2.sql.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 1 {
+	if err := db2.sql.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 2 {
 		t.Errorf("user_version = %d, %v", v, err)
 	}
 }
@@ -92,7 +92,7 @@ func TestSnapshotLifecycle(t *testing.T) {
 	if len(list) != 2 || list[0].Name != "second" || list[1].Name != "first" {
 		t.Fatalf("list = %+v", list)
 	}
-	if !list[1].CreatedAt.Equal(t0) || list[1].GitBranch != "main" {
+	if !list[1].CreatedAt.Equal(t0) || list[1].GitBranch != "main" || list[1].Kind != KindUser {
 		t.Errorf("round trip mismatch: %+v", list[1])
 	}
 

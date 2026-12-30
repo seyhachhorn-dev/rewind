@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/seyachhorn-dev/rewind/internal/config"
@@ -80,17 +81,67 @@ func (e *Engine) Save(ctx context.Context, ws metadata.Workspace, cfg config.Pro
 	} else if taken {
 		return SaveResult{}, fmt.Errorf("%q: %w", name, metadata.ErrNameTaken)
 	}
+	return e.save(ctx, ws, cfg, name, metadata.KindUser, nil)
+}
 
-	now := time.Now
-	if e.Now != nil {
-		now = e.Now
+// SaveRecovery creates a recovery snapshot before a destructive operation.
+// mustInclude lists paths that must be captured even if current rules
+// would skip them (e.g. a file restore will overwrite that is now
+// excluded). The caller must hold the workspace lock.
+func (e *Engine) SaveRecovery(ctx context.Context, ws metadata.Workspace, cfg config.Project, mustInclude []string) (SaveResult, error) {
+	base := "recovery-" + e.now().Local().Format("20060102-150405")
+	name := base
+	for i := 2; ; i++ {
+		taken, err := e.DB.NameExists(ctx, ws.ID, name)
+		if err != nil {
+			return SaveResult{}, err
+		}
+		if !taken {
+			break
+		}
+		name = fmt.Sprintf("%s-%d", base, i)
 	}
+	return e.save(ctx, ws, cfg, name, metadata.KindRecovery, mustInclude)
+}
+
+func (e *Engine) now() time.Time {
+	if e.Now != nil {
+		return e.Now()
+	}
+	return time.Now()
+}
+
+// Rules returns the capture rules for the workspace: its configuration plus
+// Git's ignore rules when it is in a repository. The returned repo is nil
+// outside Git; warnings describe degraded behavior.
+func Rules(ctx context.Context, root string, cfg config.Project) (filesystem.Rules, *git.Repo, []string, error) {
+	rules, err := filesystem.CompileRules(cfg.Snapshot)
+	if err != nil {
+		return rules, nil, nil, err
+	}
+	var warnings []string
+	repo, err := git.Open(ctx, root)
+	switch {
+	case errors.Is(err, git.ErrNotRepo):
+		return rules, nil, nil, nil
+	case err != nil:
+		return rules, nil, []string{"Git state not available: " + err.Error()}, nil
+	}
+	ignored, err := repo.Ignored(ctx)
+	if err != nil {
+		warnings = append(warnings, "could not read .gitignore rules; ignored files may be included: "+err.Error())
+	}
+	rules.Ignored = ignored
+	return rules, repo, warnings, nil
+}
+
+func (e *Engine) save(ctx context.Context, ws metadata.Workspace, cfg config.Project, name, kind string, mustInclude []string) (SaveResult, error) {
 	m := &manifest.Manifest{
 		Format:    manifest.Format,
 		ID:        metadata.NewID(),
 		Name:      name,
 		Workspace: ws.Root,
-		CreatedAt: now().UTC(),
+		CreatedAt: e.now().UTC(),
 		Tool:      e.Version,
 		Status:    manifest.StatusComplete,
 		Files:     []manifest.File{},
@@ -103,26 +154,20 @@ func (e *Engine) Save(ctx context.Context, ws metadata.Workspace, cfg config.Pro
 		}
 	}
 
-	rules, err := compileRules(cfg)
+	if len(mustInclude) > 0 {
+		cfg.Snapshot.Include = slices.Clone(cfg.Snapshot.Include)
+		for _, p := range mustInclude {
+			cfg.Snapshot.Include = append(cfg.Snapshot.Include, pathmatch.Literal(p))
+		}
+	}
+	rules, repo, warnings, err := Rules(ctx, ws.Root, cfg)
 	if err != nil {
 		return SaveResult{}, err
 	}
-
-	repo, err := git.Open(ctx, ws.Root)
-	switch {
-	case errors.Is(err, git.ErrNotRepo):
-		repo = nil
-	case err != nil:
-		partial("Git state not captured: " + err.Error())
-		repo = nil
+	for _, w := range warnings {
+		partial(w)
 	}
 	if repo != nil {
-		ignored, err := repo.Ignored(ctx)
-		if err != nil {
-			partial("could not read .gitignore rules; ignored files may be captured: " + err.Error())
-		}
-		rules.Ignored = ignored
-
 		g, warnings, err := repo.Capture(ctx, e.Blobs)
 		if err != nil {
 			partial("Git state not captured: " + err.Error())
@@ -178,6 +223,7 @@ func (e *Engine) Save(ctx context.Context, ws metadata.Workspace, cfg config.Pro
 		ManifestHash: mref.Hash,
 		FileCount:    len(m.Files),
 		TotalBytes:   m.TotalBytes(),
+		Kind:         kind,
 	}
 	if m.Git != nil {
 		snap.GitHead, snap.GitBranch = m.Git.Head, m.Git.Branch
@@ -187,22 +233,6 @@ func (e *Engine) Save(ctx context.Context, ws metadata.Workspace, cfg config.Pro
 	}
 	e.Logger.Info("snapshot saved", "id", snap.ID, "name", snap.Name, "files", snap.FileCount, "status", snap.Status)
 	return SaveResult{Snapshot: snap, Manifest: m, NewBytes: newBytes}, nil
-}
-
-func compileRules(cfg config.Project) (filesystem.Rules, error) {
-	var r filesystem.Rules
-	var err error
-	if r.Exclude, err = pathmatch.Compile(cfg.Snapshot.Exclude); err != nil {
-		return r, err
-	}
-	if r.Sensitive, err = pathmatch.Compile(cfg.Snapshot.Sensitive); err != nil {
-		return r, err
-	}
-	if r.Include, err = pathmatch.Compile(cfg.Snapshot.Include); err != nil {
-		return r, err
-	}
-	r.MaxFileSize = cfg.Snapshot.MaxFileSizeMB << 20
-	return r, nil
 }
 
 // Load reads and validates a snapshot's manifest. The manifest blob's hash

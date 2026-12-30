@@ -154,3 +154,18 @@ func matchSegs(pat, name []string) bool {
 	}
 	return len(name) == 0
 }
+
+// Literal returns an anchored pattern that matches exactly the path rel,
+// escaping any glob metacharacters in it.
+func Literal(rel string) string {
+	var b strings.Builder
+	b.WriteByte('/')
+	for _, c := range rel {
+		switch c {
+		case '*', '?', '[', '\\':
+			b.WriteByte('\\')
+		}
+		b.WriteRune(c)
+	}
+	return b.String()
+}

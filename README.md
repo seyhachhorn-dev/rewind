@@ -7,9 +7,9 @@ development workspace state. It goes beyond Git, covering untracked files,
 uncommitted changes, configuration, and (in later releases) Docker
 Compose services and local PostgreSQL databases.
 
-> **Status:** early development (Phase 2 of 10). Snapshots can be saved,
-> listed, inspected and deleted, but **restore is not implemented yet**
-> (Phase 3). Do not rely on Rewind for backups yet.
+> **Status:** early development (Phase 3 of 10). The file and Git snapshot
+> MVP works: save, diff, and restore. It is not yet battle-tested; do not
+> rely on Rewind as your only backup.
 
 ## Install from source
 
@@ -31,8 +31,33 @@ rewind save before-ai-agent          # snapshot files + Git state
 rewind list                          # all snapshots in this workspace
 rewind inspect before-ai-agent       # details; --files, --verify
 rewind status                        # workspace, Git, latest snapshot
+rewind diff before-ai-agent          # what changed since the snapshot
+rewind restore before-ai-agent -n    # dry run: show the restore plan
+rewind restore before-ai-agent       # restore (asks; saves a recovery snapshot first)
 rewind delete before-ai-agent        # asks for confirmation (or --yes)
 ```
+
+### Checkpointing an AI coding agent
+
+```bash
+rewind save before-agent
+# ... run Claude Code, Codex, etc. ...
+rewind diff before-agent
+rewind restore before-agent --dry-run
+rewind restore before-agent          # prints: To undo: rewind restore recovery-…
+```
+
+Restore rewrites modified and deleted files, deletes files created since
+the snapshot (`--keep-new` keeps them), and reverts permission changes.
+It never touches ignored, excluded, or sensitive files, or Git branches,
+HEAD, and the staging area; it reports Git drift instead. Before changing
+anything it verifies the snapshot and saves a recovery snapshot, so every
+restore can be undone.
+
+Rewind is a checkpoint tool, not a sandbox. It cannot undo what an agent
+does outside the workspace (network calls, other directories, databases,
+`git push`), and it cannot restore `.env` or other sensitive files unless
+you opted them in with `snapshot.include`.
 
 Snapshots are referenced by name or by an ID prefix of at least 4
 characters. Names may contain letters, digits, `.`, `_` and `-`.

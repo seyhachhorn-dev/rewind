@@ -69,6 +69,8 @@ and (in later releases) Docker services and local databases.`,
 		newSaveCommand(g),
 		newListCommand(g),
 		newInspectCommand(g),
+		newDiffCommand(g),
+		newRestoreCommand(g),
 		newDeleteCommand(g),
 	)
 	return root

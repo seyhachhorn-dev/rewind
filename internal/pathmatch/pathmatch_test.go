@@ -72,3 +72,18 @@ func TestCompileErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestLiteral(t *testing.T) {
+	for _, p := range []string{"a.txt", "dir/[draft] *notes?.md", `back\slash`, "top"} {
+		s := MustCompile([]string{Literal(p)})
+		if !s.Match(p, false) {
+			t.Errorf("Literal(%q) does not match itself", p)
+		}
+		if s.Match("x/"+p, false) {
+			t.Errorf("Literal(%q) is not anchored", p)
+		}
+	}
+	if MustCompile([]string{Literal("*.go")}).Match("main.go", false) {
+		t.Error("metacharacters were not escaped")
+	}
+}

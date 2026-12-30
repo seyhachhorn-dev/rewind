@@ -14,9 +14,9 @@ for a single workspace on Linux.
 | `rewind list` | 2 | done |
 | `rewind inspect <snapshot>` | 2 | done |
 | `rewind delete <snapshot>` | 2 | done |
-| `rewind diff <snapshot>` | 3 | |
-| `rewind restore <snapshot> --dry-run` | 3 | |
-| `rewind restore <snapshot>` | 3 | |
+| `rewind diff <snapshot>` | 3 | done |
+| `rewind restore <snapshot> --dry-run` | 3 | done |
+| `rewind restore <snapshot>` | 3 | done |
 
 ## In scope
 

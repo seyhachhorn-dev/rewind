@@ -4,13 +4,15 @@ This document describes the architecture as it exists today. It also
 records the decisions and risks that will shape the next phases. Update it
 whenever a decision changes.
 
-## Current layout (Phase 2)
+## Current layout (Phase 3)
 
 ```text
 cmd/rewind/              main(): calls cli.Execute and exits with its code
 internal/
   cli/                   Cobra commands: parse flags, call packages, format output
-  snapshot/              Engine: Save / Load / Verify; coordinates everything below
+  restore/               Plan (dry run) and Apply, with recovery snapshot and verification
+  diff/                  Compare a manifest with the workspace; categories; Git drift
+  snapshot/              Engine: Save / SaveRecovery / Load / Verify; shared capture rules
   provider/filesystem/   Scan (decide what to capture) + Store (hash and store content)
   provider/git/          git CLI: HEAD, branch, porcelain v2 status, staged blobs, ignore rules
   manifest/              snapshot manifest format and validation
@@ -54,7 +56,7 @@ needs it:
 | `storage/blob`, `storage/metadata` | Phase 2 ✅ | Migrations are embedded with `//go:embed` inside `storage/metadata`, not a top-level `migrations/` dir, so the binary stays self-contained |
 | `provider/filesystem`, `provider/git` | Phase 2 ✅ | Concrete packages; interface deferred to Phase 4 (see above) |
 | `snapshot` | Phase 2 ✅ | |
-| `diff`, `restore` | Phase 3 | |
+| `diff`, `restore` | Phase 3 ✅ | |
 | `app` | when a second front-end (daemon/API) exists | Until then `cli` calls domain packages directly |
 | `tests/integration` | Phase 2 | Builds the binary and runs it against fixture repos |
 
@@ -108,6 +110,40 @@ main
   are recorded (target string), never followed. Sockets, FIFOs and devices
   are skipped and reported.
 
+## Restore safety model (Phase 3)
+
+`restore.Plan` is read-only and is exactly what `--dry-run` prints.
+`restore.Apply` then:
+
+1. takes the workspace lock;
+2. re-hashes every blob it will write. Any failure aborts with nothing changed;
+3. saves a **recovery snapshot** (`kind = recovery`). Paths it is about to
+   change are force-included even if current rules would skip them. If the
+   recovery does not hold the planned-for state of every such path, Apply
+   aborts with nothing changed;
+4. immediately before each change, re-inspects the path. If it changed after
+   planning, it is skipped and reported, never overwritten;
+5. writes via temp file + hash check + `rename(2)` through `os.Root`, and
+   refuses parent directories that are symlinks or files (unless the plan
+   deletes them first);
+6. re-inspects every changed path and reports mismatches (non-zero exit).
+
+Restore deletes files created since the snapshot (unless `--keep-new`). It
+never touches ignored, excluded or sensitive files, or paths the snapshot
+recorded as skipped. It removes only directories left *empty*
+(`rmdir(2)`), so untracked or ignored content inside them survives.
+Directories are not recorded in manifests, so empty directories that existed
+at snapshot time are not recreated.
+
+Not restored, by design: Git refs, HEAD, the index (drift and staged files
+are reported in the plan), and mtimes (restored files get the current time
+so build tools rebuild them).
+
+Residual risk: between the parent-directory check and the write, another
+process could swap a parent for a symlink *inside* the workspace. `os.Root`
+still prevents escaping the workspace; the write could land in a different
+directory within it.
+
 ## Technical risks for later phases
 
 1. **Cross-provider consistency.** Files, a Postgres dump, and container
@@ -115,12 +151,9 @@ main
    Each manifest entry must record its own capture time and status
    (`complete` / `partial` / `failed`). The UI must say "captured
    sequentially", never "atomic".
-2. **Restore safety.** This is the highest-risk code in the project. Plan:
-   strict plan/apply separation, an automatic recovery snapshot before
-   apply, and all writes through Go's `os.Root` (Go 1.24+), which blocks
-   path traversal and symlink escape at the syscall level (`openat` +
-   `O_NOFOLLOW`-style resolution). That is stronger than string-based path
-   checks, which race against concurrent changes.
+2. **Restore safety: implemented**, as described above. Future work: restoring
+   the Git index from the captured staged blobs (opt-in), and selective
+   restore of chosen paths.
 3. **Git semantics.** Restoring files does not equal restoring Git state.
    Silently running `git checkout` or `git reset` on restore can destroy
    work. MVP: capture HEAD, branch, index and work-tree content. On restore,

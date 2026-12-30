@@ -19,12 +19,18 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 	"syscall"
 
+	"github.com/seyachhorn-dev/rewind/internal/config"
 	"github.com/seyachhorn-dev/rewind/internal/manifest"
 	"github.com/seyachhorn-dev/rewind/internal/pathmatch"
 	"github.com/seyachhorn-dev/rewind/internal/storage/blob"
 )
+
+// TempPrefix names temporary files that restore creates next to their
+// targets. If a crash leaves one behind, scans ignore it.
+const TempPrefix = ".rewind-tmp-"
 
 // Rules decide which paths are captured.
 //
@@ -115,7 +121,7 @@ func Scan(ctx context.Context, root string, rules Rules) (ScanResult, error) {
 		}
 
 		// .git can also be a file (worktrees, submodules).
-		if d.Name() == ".git" {
+		if d.Name() == ".git" || strings.HasPrefix(d.Name(), TempPrefix) {
 			return nil
 		}
 		sensitive := rules.Sensitive.Match(rel, false)
@@ -303,4 +309,86 @@ func errDetail(err error) string {
 		return pe.Op + ": " + pe.Err.Error()
 	}
 	return err.Error()
+}
+
+// Entry types reported by Inspect that never appear in manifests.
+const (
+	TypeDir   manifest.FileType = "dir"
+	TypeOther manifest.FileType = "other"
+)
+
+// Inspect describes the entry at rel without following a final symlink.
+// Regular files are hashed. It returns an error satisfying
+// errors.Is(err, fs.ErrNotExist) if nothing exists there.
+func Inspect(r *os.Root, rel string) (*manifest.File, error) {
+	name := filepath.FromSlash(rel)
+	info, err := r.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	f := &manifest.File{Path: rel, Mode: info.Mode().Perm(), ModTime: info.ModTime().UTC()}
+	switch {
+	case info.Mode().IsRegular():
+		f.Type = manifest.TypeFile
+		if f.Hash, f.Size, err = hashFile(r, name); err != nil {
+			return nil, err
+		}
+	case info.Mode()&fs.ModeSymlink != 0:
+		f.Type = manifest.TypeSymlink
+		if f.Target, err = r.Readlink(name); err != nil {
+			return nil, err
+		}
+		f.Size = int64(len(f.Target))
+	case info.IsDir():
+		f.Type = TypeDir
+	default:
+		f.Type = TypeOther
+	}
+	return f, nil
+}
+
+// Hash computes content hashes for candidates without storing anything.
+// Used by diff to describe the current workspace.
+func Hash(ctx context.Context, root string, cands []Candidate) ([]manifest.File, []manifest.Skipped, error) {
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer r.Close()
+	var files []manifest.File
+	var skipped []manifest.Skipped
+	for _, c := range cands {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		f := c.File
+		if f.Type == manifest.TypeFile {
+			hash, size, err := hashFile(r, filepath.FromSlash(f.Path))
+			if err != nil {
+				skipped = append(skipped, manifest.Skipped{Path: f.Path, Reason: manifest.SkipUnreadable, Detail: errDetail(err)})
+				continue
+			}
+			f.Hash, f.Size = hash, size
+		}
+		files = append(files, f)
+	}
+	return files, skipped, nil
+}
+
+// CompileRules builds Rules from configuration. Ignored is left nil; set it
+// from the VCS if the workspace has one.
+func CompileRules(cfg config.Snapshot) (Rules, error) {
+	var r Rules
+	var err error
+	if r.Exclude, err = pathmatch.Compile(cfg.Exclude); err != nil {
+		return r, err
+	}
+	if r.Sensitive, err = pathmatch.Compile(cfg.Sensitive); err != nil {
+		return r, err
+	}
+	if r.Include, err = pathmatch.Compile(cfg.Include); err != nil {
+		return r, err
+	}
+	r.MaxFileSize = cfg.MaxFileSizeMB << 20
+	return r, nil
 }
