@@ -2,8 +2,9 @@
 
 Thanks for your interest! Rewind changes files on people's machines, so
 correctness and safety come before features. Please read
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before changing the snapshot or
-restore code.
+[docs/IMPLEMENTED_FEATURES.md](docs/IMPLEMENTED_FEATURES.md) for the current
+feature breakdown, and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before
+changing the snapshot or restore code.
 
 ## Development setup
 
