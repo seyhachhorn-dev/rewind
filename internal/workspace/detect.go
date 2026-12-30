@@ -8,7 +8,7 @@ import (
 )
 
 // Detection summarizes what Rewind found in a workspace. It is informational
-// in Phase 1; providers will use it to decide what they can capture.
+// for now; providers will use it to decide what they can capture.
 type Detection struct {
 	// GitRoot is the enclosing Git repository's top level, or "" if none.
 	GitRoot string

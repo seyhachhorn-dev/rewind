@@ -7,8 +7,8 @@ development workspace state. It goes beyond Git, covering untracked files,
 uncommitted changes, configuration, and (in later releases) Docker
 Compose services and local PostgreSQL databases.
 
-> **Status:** early development (Phase 3 of 10). The file and Git snapshot
-> MVP works: save, diff, and restore. It is not yet battle-tested; do not
+> **Status:** early development (v0.1.0). The file and Git snapshot MVP
+> works: save, diff, and restore. See the [roadmap](docs/ROADMAP.md). It is not yet battle-tested; do not
 > rely on Rewind as your only backup.
 
 ## Install from source
@@ -115,8 +115,8 @@ make check   # vet + race-enabled tests + gofmt check (what CI runs)
 make build
 ```
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
-[docs/MVP_SCOPE.md](docs/MVP_SCOPE.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
+and [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## License
 
