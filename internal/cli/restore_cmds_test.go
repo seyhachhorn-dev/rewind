@@ -48,7 +48,7 @@ func TestDiffAndRestoreWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "Restore  2 files") || !strings.Contains(out, "Delete   1 file") || !strings.Contains(out, "Dry run: nothing was changed.") {
+	if !strings.Contains(out, "Restore  2 files") || !strings.Contains(out, "Delete   1 file") || !strings.Contains(out, "DRY RUN — nothing was changed.") || !strings.Contains(out, "  rewind restore before-agent\n") {
 		t.Errorf("dry-run output:\n%s", out)
 	}
 	if b, _ := os.ReadFile(filepath.Join(project, "main.go")); !strings.Contains(string(b), "rewritten") {

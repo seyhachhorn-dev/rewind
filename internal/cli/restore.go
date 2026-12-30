@@ -53,7 +53,7 @@ Always preview first with --dry-run.`,
 			}
 			defer e.close()
 
-			snap, err := e.db.FindSnapshot(ctx, e.ws.ID, args[0])
+			snap, err := e.findSnapshot(ctx, args[0])
 			if err != nil {
 				return err
 			}
@@ -71,7 +71,11 @@ Always preview first with --dry-run.`,
 				return nil
 			}
 			if dryRun {
-				fmt.Fprintln(out, "Dry run: nothing was changed.")
+				apply := "rewind restore " + args[0]
+				if keepNew {
+					apply += " --keep-new"
+				}
+				fmt.Fprintf(out, "DRY RUN — nothing was changed.\nTo apply this plan, run:\n\n  %s\n", apply)
 				return nil
 			}
 			if !yes {

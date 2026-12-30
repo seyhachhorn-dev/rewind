@@ -32,7 +32,7 @@ Only paths are shown, never file contents, so secrets are not displayed.`,
 			}
 			defer e.close()
 
-			snap, err := e.db.FindSnapshot(ctx, e.ws.ID, args[0])
+			snap, err := e.findSnapshot(ctx, args[0])
 			if err != nil {
 				return err
 			}

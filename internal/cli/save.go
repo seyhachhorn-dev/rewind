@@ -58,8 +58,7 @@ func printSaveResult(w io.Writer, res snapshot.SaveResult, took time.Duration) e
 	fmt.Fprintf(&b, "%s snapshot %q (%s)\n\n", verb, s.Name, s.ShortID())
 	fmt.Fprintf(&b, "  Files:    %d (%s, %s new)\n", s.FileCount, formatBytes(s.TotalBytes), formatBytes(res.NewBytes))
 	if m.Git != nil {
-		staged, unstaged := countChanges(m.Git)
-		fmt.Fprintf(&b, "  Git:      %s (%d staged, %d unstaged)\n", gitSummary(m.Git.Branch, m.Git.Head), staged, unstaged)
+		fmt.Fprintf(&b, "  Git:      %s\n", gitLine(m.Git))
 	}
 
 	bySkip := map[string][]string{}

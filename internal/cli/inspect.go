@@ -33,7 +33,7 @@ at least 4 characters.`,
 			}
 			defer e.close()
 
-			snap, err := e.db.FindSnapshot(cmd.Context(), e.ws.ID, args[0])
+			snap, err := e.findSnapshot(cmd.Context(), args[0])
 			if err != nil {
 				return err
 			}
@@ -50,8 +50,7 @@ at least 4 characters.`,
 			fmt.Fprintf(&b, "  Files:    %d (%s)\n", len(m.Files), formatBytes(m.TotalBytes()))
 
 			if gs := m.Git; gs != nil {
-				staged, unstaged := countChanges(gs)
-				fmt.Fprintf(&b, "  Git:      %s (%d staged, %d unstaged)\n", gitSummary(gs.Branch, gs.Head), staged, unstaged)
+				fmt.Fprintf(&b, "  Git:      %s\n", gitLine(gs))
 				if gs.Upstream != "" {
 					fmt.Fprintf(&b, "  Upstream: %s (ahead %d, behind %d)\n", gs.Upstream, gs.Ahead, gs.Behind)
 				}

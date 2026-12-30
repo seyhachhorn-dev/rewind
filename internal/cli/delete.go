@@ -32,7 +32,7 @@ collection, which arrives in a later release.`,
 			}
 			defer e.close()
 
-			snap, err := e.db.FindSnapshot(cmd.Context(), e.ws.ID, args[0])
+			snap, err := e.findSnapshot(cmd.Context(), args[0])
 			if err != nil {
 				return err
 			}

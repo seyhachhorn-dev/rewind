@@ -37,8 +37,7 @@ func newStatusCommand(g *globals) *cobra.Command {
 				if err != nil {
 					fmt.Fprintf(&b, "Git:       unavailable (%v)\n", err)
 				} else {
-					staged, unstaged := countChanges(st)
-					fmt.Fprintf(&b, "Git:       %s (%d staged, %d unstaged)\n", gitSummary(st.Branch, st.Head), staged, unstaged)
+					fmt.Fprintf(&b, "Git:       %s\n", gitLine(st))
 				}
 			}
 

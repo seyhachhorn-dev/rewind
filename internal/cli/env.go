@@ -10,6 +10,7 @@ import (
 
 	"github.com/seyachhorn-dev/rewind/internal/buildinfo"
 	"github.com/seyachhorn-dev/rewind/internal/config"
+	"github.com/seyachhorn-dev/rewind/internal/manifest"
 	"github.com/seyachhorn-dev/rewind/internal/snapshot"
 	"github.com/seyachhorn-dev/rewind/internal/storage/blob"
 	"github.com/seyachhorn-dev/rewind/internal/storage/metadata"
@@ -115,7 +116,7 @@ func gitSummary(branch, head string) string {
 	case head == "" && branch == "":
 		return "no commits"
 	case head == "":
-		return branch + " (no commits yet)"
+		return branch + ", no commits yet"
 	case branch == "":
 		return "detached @ " + shortHash(head)
 	default:
@@ -129,4 +130,15 @@ func joinLimited(items []string, n int) string {
 		return strings.Join(items, ", ")
 	}
 	return fmt.Sprintf("%s, and %d more", strings.Join(items[:n], ", "), len(items)-n)
+}
+
+// gitLine renders a branch/HEAD summary with the working-tree state, e.g.
+// "main @ 1a2b3c4 (2 staged, 1 unstaged)" or "main, no commits yet (no changes)".
+func gitLine(g *manifest.Git) string {
+	staged, unstaged := countChanges(g)
+	changes := "no changes"
+	if staged > 0 || unstaged > 0 {
+		changes = fmt.Sprintf("%d staged, %d unstaged", staged, unstaged)
+	}
+	return fmt.Sprintf("%s (%s)", gitSummary(g.Branch, g.Head), changes)
 }
