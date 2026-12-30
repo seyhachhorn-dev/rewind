@@ -11,6 +11,7 @@ import (
 
 	"github.com/seyhachhorn-dev/rewind/internal/manifest"
 	"github.com/seyhachhorn-dev/rewind/internal/provider/docker"
+	"github.com/seyhachhorn-dev/rewind/internal/provider/postgres"
 	"github.com/seyhachhorn-dev/rewind/internal/snapshot"
 )
 
@@ -63,14 +64,26 @@ func printSaveResult(w io.Writer, res snapshot.SaveResult, took time.Duration) e
 		fmt.Fprintf(&b, "  Git:      %s\n", gitLine(m.Git))
 	}
 
-	for name, state := range m.Providers {
-		if name != docker.Name {
-			fmt.Fprintf(&b, "  %-9s captured\n", name+":")
-			continue
-		}
+	if state, ok := m.Providers[docker.Name]; ok {
 		var st docker.State
 		if json.Unmarshal(state, &st) == nil {
 			fmt.Fprintf(&b, "  Services: %s\n", dockerSummary(st))
+		}
+	}
+	if state, ok := m.Providers[postgres.Name]; ok {
+		var st postgres.State
+		if json.Unmarshal(state, &st) == nil {
+			for _, d := range st.Databases {
+				if d.Error != "" {
+					fmt.Fprintf(&b, "  Database: %s NOT CAPTURED (see warnings)\n", d.Name)
+					continue
+				}
+				var rows int64
+				for _, t := range d.Tables {
+					rows += t.Rows
+				}
+				fmt.Fprintf(&b, "  Database: %s (%d tables, %d rows, %s dump)\n", d.Name, len(d.Tables), rows, formatBytes(d.DumpSize))
+			}
 		}
 	}
 

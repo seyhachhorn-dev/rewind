@@ -77,6 +77,8 @@ characters. Names may contain letters, digits, `.`, `_` and `-`.
 - Docker Compose services (if the workspace root has a compose file): each
   service's image, ports, and whether it was running and healthy.
   Environment values from the compose file or `.env` are never recorded.
+- PostgreSQL databases you list in `.rewind/config.yaml` (a `pg_dump` per
+  save). See [Databases](#databases).
 
 Files are captured one after another, not as an atomic point-in-time
 copy. If a file changes mid-capture, the snapshot is marked **partial** and
@@ -96,6 +98,39 @@ or anything that overlaps Rewind's own storage.
 | Cache (planned) | `$XDG_CACHE_HOME/rewind` |
 
 Snapshot data is never written inside your project.
+
+### Databases
+
+List local development databases in `.rewind/config.yaml`:
+
+```yaml
+databases:
+  - name: app                # rewind's name for it
+    type: postgres
+    compose_service: db      # recommended: tools run inside the container
+    database: app_dev
+    user: postgres
+    allow_restore: true      # required before rewind will replace it
+  - name: legacy
+    type: postgres
+    host: localhost          # only localhost, 127.0.0.1, ::1 or a socket dir
+    port: 5432
+    database: legacy_dev
+    user: dev                # password from PGPASSWORD or ~/.pgpass
+```
+
+```bash
+rewind save before-migration
+# ... run the migration ...
+rewind diff before-migration                  # tables created/dropped, row counts
+rewind restore before-migration --databases   # needs allow_restore: true
+```
+
+Restore loads the dump into a temporary database and swaps it in only if
+that succeeds, so a failed restore never damages the current database. The
+current contents are dumped into the recovery snapshot first, and open
+connections to the database are closed. Remote hosts are rejected, so a
+production database cannot be targeted by mistake.
 
 ### Secrets
 

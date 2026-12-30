@@ -50,7 +50,10 @@ type Manifest struct {
 	// provider name (e.g. "docker"). Readers ignore providers they do not
 	// know, so adding providers does not change the manifest format.
 	Providers map[string]json.RawMessage `json:"providers,omitempty"`
-	Warnings  []string                   `json:"warnings,omitempty"`
+	// ProviderBlobs lists, per provider, the blobs its state references
+	// (e.g. database dumps), so they are verified and never collected.
+	ProviderBlobs map[string][]string `json:"provider_blobs,omitempty"`
+	Warnings      []string            `json:"warnings,omitempty"`
 }
 
 // FileType distinguishes captured entry kinds.
@@ -158,6 +161,11 @@ func (m *Manifest) Blobs() []string {
 			add(c.IndexHash)
 		}
 	}
+	for _, hashes := range m.ProviderBlobs {
+		for _, h := range hashes {
+			add(h)
+		}
+	}
 	slices.Sort(out)
 	return out
 }
@@ -234,6 +242,16 @@ func (m *Manifest) Validate() error {
 		}
 		if !json.Valid(state) {
 			return fmt.Errorf("provider %q: state is not valid JSON", name)
+		}
+	}
+	for name, hashes := range m.ProviderBlobs {
+		if _, ok := m.Providers[name]; !ok {
+			return fmt.Errorf("provider_blobs for unknown provider %q", name)
+		}
+		for _, h := range hashes {
+			if !blob.ValidHash(h) {
+				return fmt.Errorf("provider %q: invalid blob hash", name)
+			}
 		}
 	}
 	if m.Git != nil {

@@ -144,6 +144,22 @@ func (s *Store) Put(r io.Reader) (ref Ref, err error) {
 	return ref, nil
 }
 
+// Size returns the stored size of a blob.
+func (s *Store) Size(hash string) (int64, error) {
+	p, err := s.path(hash)
+	if err != nil {
+		return 0, err
+	}
+	fi, err := os.Stat(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, fmt.Errorf("%w: %s", ErrNotFound, hash)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return fi.Size(), nil
+}
+
 // Open returns a reader for the blob. It does not verify the content; use
 // Verify, or hash while reading, when integrity matters.
 func (s *Store) Open(hash string) (io.ReadCloser, error) {

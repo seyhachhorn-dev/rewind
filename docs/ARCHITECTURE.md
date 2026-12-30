@@ -4,7 +4,7 @@ This document describes the architecture as it exists today. It also
 records the decisions and risks that will shape the next phases. Update it
 whenever a decision changes.
 
-## Current layout (Phase 4)
+## Current layout (Phase 5)
 
 ```text
 cmd/rewind/              main(): calls cli.Execute and exits with its code
@@ -17,6 +17,7 @@ internal/
   provider/git/          git CLI: HEAD, branch, porcelain v2 status, staged blobs, ignore rules
   provider/              service provider interface (Provider + optional Restorer)
   provider/docker/       Docker Compose: service config, state, health; start/stop on restore
+  provider/postgres/     PostgreSQL: pg_dump on save; swap-based pg_restore on restore
   manifest/              snapshot manifest format and validation
   pathmatch/             gitignore-like patterns for config rules
   storage/blob/          content-addressable blob store (SHA-256)
@@ -86,7 +87,45 @@ rules that the file scan consumes), an interface would have been a guess.
   build) is reported, not rolled back.
 - Stopped containers left behind by restore are not reported as
   differences. Running ones are.
-- Volume *data* is not captured; database content is Phase 5.
+- Volume *data* is not captured; databases are handled by the Postgres
+  provider.
+
+### PostgreSQL provider
+
+- **Opt-in and local only.** Only databases listed under `databases:` in
+  `.rewind/config.yaml` are contacted. Config validation accepts a Compose
+  service or a loopback host / Unix socket. Other hostnames are rejected
+  without DNS resolution, and a remote Docker endpoint (`DOCKER_HOST` or
+  docker context) is refused. Database, user and service names are
+  restricted to a plain identifier character set, which rules out SQL and
+  shell injection rather than relying on quoting alone. The `postgres` and
+  template databases are refused. There are no password fields; use
+  `PGPASSWORD`, `~/.pgpass` or container authentication.
+- **Capture** (every save): server version, `pg_dump --version`, exact row
+  counts per table (psql `\gexec`), and a `pg_dump --format=custom` dump
+  streamed straight into the blob store. A failing dump closes the pipe with
+  an error, so no partial dump is stored. In host mode, a `pg_dump` older
+  than the server is refused. Compose mode runs the tools inside the
+  container, so versions always match.
+- **Restore** requires both `allow_restore: true` and `--databases`.
+  1. Verify the dump blob's hash (restore engine).
+  2. Save a recovery snapshot, which dumps the current database. Abort if
+     that capture failed.
+  3. `CREATE DATABASE <db>_rewind_tmp` with the original's encoding, locale
+     and owner. Then `pg_restore --exit-on-error --single-transaction` into
+     it. On failure, drop the temporary database; the original is untouched.
+  4. Set `ALLOW_CONNECTIONS false` on the original, terminate its sessions,
+     rename it to `<db>_rewind_old` and the temporary database into place.
+     If the second rename fails, roll the first one back.
+  5. Drop the old database (its content is in the recovery snapshot).
+  6. Verify table names and exact row counts against the snapshot.
+- **Diff** compares table lists and exact row counts. Updates that do not
+  change row counts are not visible in diff, but restore always replaces
+  the whole database.
+- Dumps contain your data (possibly personal data) and are stored
+  unencrypted in the private data directory. Custom-format dumps embed a
+  timestamp, so every save stores a new dump (no deduplication). Retention
+  and encryption are Phase 6.
 
 ### Deviations from the original proposal
 
@@ -151,6 +190,10 @@ main
   because a repository's config could otherwise make `git status` execute a
   hook. It also sets `GIT_OPTIONAL_LOCKS=0`, so Rewind never takes
   `index.lock` away from your editor, plus `GIT_TERMINAL_PROMPT=0` and `LC_ALL=C`.
+- **`.rewind/` is never captured or restored.** Rewind's settings are
+  deliberate choices, not workspace state. Restoring them once silently
+  removed an `allow_restore` added after the snapshot, which then blocked
+  undoing the restore.
 - **What gets captured.** Tracked plus untracked files, minus `.gitignore`,
   `snapshot.exclude`, and `snapshot.sensitive`. `snapshot.include` overrides
   all of them and the size limit. `.git/` is never captured as files. Symlinks
@@ -216,10 +259,8 @@ directory within it.
 6. **Docker integration: implemented with the `docker compose` CLI**, not
    the SDK (see above). Compose JSON output differs between versions (arrays
    vs one object per line); the parser accepts both.
-7. **PostgreSQL.** The `pg_dump` client version must be at least the server
-   version. For Compose-managed databases, run `pg_dump` inside the
-   container (`docker compose exec`) to avoid the mismatch. Only operate on
-   targets explicitly listed in config with a local host.
+7. **PostgreSQL: implemented** (see above). Large databases make every
+   save slower and larger; consider listing only the databases you need.
 8. **Secrets detection is pattern-based.** Secrets in non-obvious files
    (`config/local.json`) will be captured. The docs must be explicit about
    this. Encryption key management (OS keyring vs passphrase-derived key)

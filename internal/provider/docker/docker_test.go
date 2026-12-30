@@ -60,10 +60,11 @@ func newFake() *fake {
 
 func capture(t *testing.T, f *fake) *State {
 	t.Helper()
-	data, _, err := NewWithRunner(f.run).Capture(context.Background(), provider.Env{Root: t.TempDir()})
+	c, err := NewWithRunner(f.run).Capture(context.Background(), provider.Env{Root: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
+	data := c.State
 	if strings.Contains(string(data), "super-secret-pw") || strings.Contains(string(data), "tok-123") {
 		t.Fatalf("captured state contains a secret: %s", data)
 	}
@@ -114,20 +115,20 @@ func TestCaptureOrphansDoNotLoseState(t *testing.T) {
 func TestCaptureDaemonDown(t *testing.T) {
 	f := newFake()
 	f.errs["compose ps"] = errors.New("Cannot connect to the Docker daemon")
-	data, warnings, err := NewWithRunner(f.run).Capture(context.Background(), provider.Env{Root: t.TempDir()})
+	c, err := NewWithRunner(f.run).Capture(context.Background(), provider.Env{Root: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, _ := decodeState(data)
-	if st.DaemonAvailable || len(st.Services) != 3 || len(warnings) != 1 {
-		t.Errorf("state=%+v warnings=%v", st, warnings)
+	st, _ := decodeState(c.State)
+	if st.DaemonAvailable || len(st.Services) != 3 || len(c.Warnings) != 1 {
+		t.Errorf("state=%+v warnings=%v", st, c.Warnings)
 	}
 }
 
 func TestCaptureInvalidComposeFile(t *testing.T) {
 	f := newFake()
 	f.errs["compose config"] = errors.New("yaml: line 3: mapping values are not allowed")
-	if _, _, err := NewWithRunner(f.run).Capture(context.Background(), provider.Env{Root: t.TempDir()}); err == nil {
+	if _, err := NewWithRunner(f.run).Capture(context.Background(), provider.Env{Root: t.TempDir()}); err == nil {
 		t.Fatal("expected error")
 	}
 }
@@ -292,10 +293,11 @@ services:
 
 	p := New()
 	env := provider.Env{Root: dir}
-	stopped, _, err := p.Capture(ctx, env)
+	c, err := p.Capture(ctx, env)
 	if err != nil {
 		t.Fatal(err)
 	}
+	stopped := c.State
 	if strings.Contains(string(stopped), "must-not-be-captured") {
 		t.Fatal("secret leaked into captured state")
 	}

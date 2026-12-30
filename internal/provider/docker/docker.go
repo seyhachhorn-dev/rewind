@@ -142,13 +142,13 @@ type imageEntry struct {
 }
 
 // Capture implements provider.Provider.
-func (p *Provider) Capture(ctx context.Context, env provider.Env) (json.RawMessage, []string, error) {
+func (p *Provider) Capture(ctx context.Context, env provider.Env) (provider.Captured, error) {
 	st, warnings, err := p.current(ctx, env)
 	if err != nil {
-		return nil, warnings, err
+		return provider.Captured{Warnings: warnings}, err
 	}
 	data, err := json.Marshal(st)
-	return data, warnings, err
+	return provider.Captured{State: data, Warnings: warnings}, err
 }
 
 func (p *Provider) current(ctx context.Context, env provider.Env) (*State, []string, error) {

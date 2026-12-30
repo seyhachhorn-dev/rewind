@@ -86,13 +86,24 @@ type Plan struct {
 	// StagedNow lists files staged in the index right now. Restore leaves
 	// the index alone, so these stay staged.
 	StagedNow []string
-	// Services are provider steps (e.g. start/stop Compose services). They
-	// are always planned so the user can see them, but applied only when
-	// ApplyServices is set.
-	Services      []provider.Step
-	ServiceNotes  []string
-	ApplyServices bool
-	Warnings      []string
+	// Services are provider steps (start/stop Compose services, restore
+	// databases). They are always planned so the user can see them, but a
+	// step is applied only if its provider is in ApplyProviders.
+	Services       []provider.Step
+	ServiceNotes   []string
+	ApplyProviders map[string]bool
+	Warnings       []string
+}
+
+// AppliedServices returns the provider steps Apply will execute.
+func (p *Plan) AppliedServices() []provider.Step {
+	var out []provider.Step
+	for _, s := range p.Services {
+		if p.ApplyProviders[s.Provider] {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // Count returns the number of actions with the given op.
@@ -111,8 +122,9 @@ type Options struct {
 	// KeepNew leaves files created since the snapshot in place instead of
 	// deleting them.
 	KeepNew bool
-	// Services also restores service state (start/stop Compose services).
-	Services bool
+	// Providers names the service providers whose steps are applied, e.g.
+	// "docker" (--services) or "postgres" (--databases).
+	Providers []string
 }
 
 // Engine plans and applies restores.
@@ -123,7 +135,7 @@ type Engine struct {
 
 // HasChanges reports whether Apply would do anything.
 func (p *Plan) HasChanges() bool {
-	return len(p.Actions) > 0 || (p.ApplyServices && len(p.Services) > 0)
+	return len(p.Actions) > 0 || len(p.AppliedServices()) > 0
 }
 
 // Plan computes the actions needed to restore snap. It changes nothing.
@@ -221,8 +233,11 @@ func (e *Engine) Plan(ctx context.Context, ws metadata.Workspace, cfg config.Pro
 		}
 	}
 
-	p.ApplyServices = opts.Services
-	penv := provider.Env{Root: ws.Root, Logger: e.Logger}
+	p.ApplyProviders = map[string]bool{}
+	for _, name := range opts.Providers {
+		p.ApplyProviders[name] = true
+	}
+	penv := provider.Env{Root: ws.Root, Logger: e.Logger, Blobs: e.Snap.Blobs}
 	for _, prov := range e.Snap.Providers {
 		state, ok := m.Providers[prov.Name()]
 		if !ok {
@@ -299,6 +314,18 @@ func (e *Engine) Apply(ctx context.Context, ws metadata.Workspace, cfg config.Pr
 		}
 		verified[a.Want.Hash] = true
 	}
+	services := p.AppliedServices()
+	applying := map[string]bool{}
+	for _, s := range services {
+		applying[s.Provider] = true
+	}
+	for name := range applying {
+		for _, h := range p.Manifest.ProviderBlobs[name] {
+			if err := e.Snap.Blobs.Verify(h); err != nil {
+				return nil, fmt.Errorf("%w: %s data: %v", ErrIntegrity, name, err)
+			}
+		}
+	}
 
 	// 3. Recovery snapshot that provably covers everything we will change.
 	var mustInclude []string
@@ -312,6 +339,18 @@ func (e *Engine) Apply(ctx context.Context, ws metadata.Workspace, cfg config.Pr
 		return nil, fmt.Errorf("create recovery snapshot: %w", err)
 	}
 	res.Recovery = &rec.Snapshot
+	// Providers whose state we are about to change must have been captured
+	// by the recovery snapshot, or the change could not be undone.
+	for name := range applying {
+		if _, ok := rec.Manifest.Providers[name]; !ok {
+			return res, fmt.Errorf("%w: current %s state could not be captured (recovery snapshot %q kept)",
+				ErrRecoveryIncomplete, name, rec.Snapshot.Name)
+		}
+		if name != "docker" && hasProviderError(rec.Manifest.Warnings, name) {
+			return res, fmt.Errorf("%w: current %s state was captured with errors; see 'rewind inspect %s' (recovery snapshot kept)",
+				ErrRecoveryIncomplete, name, rec.Snapshot.Name)
+		}
+	}
 	if missing := uncovered(p.Actions, rec.Manifest); len(missing) > 0 {
 		return res, fmt.Errorf("%w: %s not captured or changed since planning (recovery snapshot %q kept)",
 			ErrRecoveryIncomplete, strings.Join(missing, ", "), rec.Snapshot.Name)
@@ -402,8 +441,8 @@ func (e *Engine) Apply(ctx context.Context, ws metadata.Workspace, cfg config.Pr
 	}
 	// 7. Services run after files, so that restored compose files are the
 	// configuration that services start with.
-	if p.ApplyServices && len(p.Services) > 0 {
-		res.Services = e.applyServices(ctx, ws, p.Services)
+	if len(services) > 0 {
+		res.Services = e.applyServices(ctx, ws, services)
 	}
 
 	e.Logger.Info("restore applied", "snapshot", p.Snapshot.Name, "applied", len(res.Applied),
@@ -412,7 +451,7 @@ func (e *Engine) Apply(ctx context.Context, ws metadata.Workspace, cfg config.Pr
 }
 
 func (e *Engine) applyServices(ctx context.Context, ws metadata.Workspace, steps []provider.Step) []provider.Result {
-	penv := provider.Env{Root: ws.Root, Logger: e.Logger}
+	penv := provider.Env{Root: ws.Root, Logger: e.Logger, Blobs: e.Snap.Blobs}
 	var results []provider.Result
 	for _, prov := range e.Snap.Providers {
 		r, ok := prov.(provider.Restorer)
@@ -430,6 +469,17 @@ func (e *Engine) applyServices(ctx context.Context, ws metadata.Workspace, steps
 		}
 	}
 	return results
+}
+
+// hasProviderError reports whether a recovery snapshot recorded a capture
+// failure for the provider. Providers prefix their warnings with their name.
+func hasProviderError(warnings []string, name string) bool {
+	for _, w := range warnings {
+		if strings.HasPrefix(w, name+": ") && strings.Contains(w, "not captured") {
+			return true
+		}
+	}
+	return false
 }
 
 // precondition reports whether the path still looks as it did at planning

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -31,6 +32,28 @@ const (
 type Project struct {
 	Version  int      `yaml:"version"`
 	Snapshot Snapshot `yaml:"snapshot"`
+	// Databases are captured on every save. Only databases listed here are
+	// ever contacted. No passwords: use PGPASSWORD, ~/.pgpass, or container
+	// authentication.
+	Databases []Database `yaml:"databases,omitempty"`
+}
+
+// Database is a local development database to snapshot.
+//
+// Exactly one of ComposeService (recommended: tools run inside the
+// container, matching the server version) or Host must be set. Host must be
+// a loopback address or a Unix socket directory; remote hosts are rejected
+// so that a production database can never be captured or restored.
+type Database struct {
+	Name           string `yaml:"name"`                      // rewind's identifier, e.g. "app"
+	Type           string `yaml:"type"`                      // "postgres"
+	ComposeService string `yaml:"compose_service,omitempty"` // e.g. "db"
+	Host           string `yaml:"host,omitempty"`            // localhost, 127.0.0.1, ::1, or /socket/dir
+	Port           int    `yaml:"port,omitempty"`            // default 5432
+	Database       string `yaml:"database"`                  // database name on the server
+	User           string `yaml:"user"`
+	// AllowRestore must be true before rewind will replace this database.
+	AllowRestore bool `yaml:"allow_restore,omitempty"`
 }
 
 // Snapshot controls which files are captured. Pattern matching semantics
@@ -182,5 +205,59 @@ func (p Project) Validate() error {
 	if p.Snapshot.MaxFileSizeMB < 0 {
 		return fmt.Errorf("snapshot.max_file_size_mb must be >= 0, got %d", p.Snapshot.MaxFileSizeMB)
 	}
+	seen := map[string]bool{}
+	for i, db := range p.Databases {
+		if err := db.validate(); err != nil {
+			return fmt.Errorf("databases[%d]: %w", i, err)
+		}
+		if seen[db.Name] {
+			return fmt.Errorf("databases[%d]: duplicate name %q", i, db.Name)
+		}
+		seen[db.Name] = true
+	}
 	return nil
+}
+
+// Identifiers are restricted to a safe character set. They end up in SQL
+// statements and command lines, so this rules out injection entirely
+// rather than relying on quoting alone.
+var (
+	identRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]{0,62}$`)
+	nameRE  = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+)
+
+func (d Database) validate() error {
+	switch {
+	case !nameRE.MatchString(d.Name):
+		return fmt.Errorf("name %q must be 1-32 lowercase letters, digits, '_' or '-'", d.Name)
+	case d.Type != "postgres":
+		return fmt.Errorf("%s: type %q is not supported (supported: postgres)", d.Name, d.Type)
+	case !identRE.MatchString(d.Database):
+		return fmt.Errorf("%s: database %q must be a plain identifier (letters, digits, '_', '-')", d.Name, d.Database)
+	case !identRE.MatchString(d.User):
+		return fmt.Errorf("%s: user %q must be a plain identifier", d.Name, d.User)
+	case d.Port < 0 || d.Port > 65535:
+		return fmt.Errorf("%s: invalid port %d", d.Name, d.Port)
+	case (d.ComposeService == "") == (d.Host == ""):
+		return fmt.Errorf("%s: set exactly one of compose_service or host", d.Name)
+	case d.ComposeService != "" && !identRE.MatchString(d.ComposeService):
+		return fmt.Errorf("%s: invalid compose_service %q", d.Name, d.ComposeService)
+	case d.Host != "" && !IsLocalHost(d.Host):
+		return fmt.Errorf("%s: host %q is not local; rewind only connects to localhost, 127.0.0.1, ::1, or a Unix socket directory", d.Name, d.Host)
+	case d.Database == "postgres" || d.Database == "template0" || d.Database == "template1":
+		return fmt.Errorf("%s: refusing to snapshot the %q system database", d.Name, d.Database)
+	}
+	return nil
+}
+
+// IsLocalHost reports whether host is a loopback address or an absolute
+// Unix socket directory. Hostnames other than "localhost" are rejected
+// without DNS resolution, so a misconfigured /etc/hosts or DNS entry cannot
+// redirect rewind to a remote server.
+func IsLocalHost(host string) bool {
+	switch host {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	return strings.HasPrefix(host, "/") && !strings.Contains(host, "..")
 }

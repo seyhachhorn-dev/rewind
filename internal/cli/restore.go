@@ -4,11 +4,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/seyhachhorn-dev/rewind/internal/diff"
+	"github.com/seyhachhorn-dev/rewind/internal/provider"
+	"github.com/seyhachhorn-dev/rewind/internal/provider/docker"
+	"github.com/seyhachhorn-dev/rewind/internal/provider/postgres"
 	"github.com/seyhachhorn-dev/rewind/internal/restore"
 )
 
@@ -17,7 +21,7 @@ import (
 var errRestoreIncomplete = errors.New("restore incomplete; see the report above")
 
 func newRestoreCommand(g *globals) *cobra.Command {
-	var dryRun, yes, keepNew, services bool
+	var dryRun, yes, keepNew, services, databases bool
 	cmd := &cobra.Command{
 		Use:   "restore <snapshot>",
 		Short: "Restore workspace files to a snapshot",
@@ -38,6 +42,11 @@ their configuration changed), and services that were not running are
 stopped. Only "docker compose up" and "docker stop" are used; containers,
 volumes, and images are never removed, and images are never pulled.
 
+With --databases, PostgreSQL databases listed in .rewind/config.yaml with
+allow_restore: true are replaced by the snapshot's dump. The dump is first
+restored into a temporary database and swapped in only if that succeeds;
+the current contents are saved in the recovery snapshot beforehand.
+
 What restore never touches:
   - ignored, excluded, and sensitive files (e.g. node_modules/, .env)
   - files the snapshot could not capture
@@ -47,7 +56,8 @@ Always preview first with --dry-run.`,
 		Example: `  rewind restore before-ai-agent --dry-run
   rewind restore before-ai-agent
   rewind restore before-ai-agent --keep-new --yes
-  rewind restore before-ai-agent --services`,
+  rewind restore before-ai-agent --services
+  rewind restore before-migration --databases`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := refuseRoot(); err != nil {
@@ -65,7 +75,7 @@ Always preview first with --dry-run.`,
 				return err
 			}
 			eng := &restore.Engine{Snap: e.engine, Logger: g.logger}
-			plan, err := eng.Plan(ctx, e.ws, e.cfg, snap, restore.Options{KeepNew: keepNew, Services: services})
+			plan, err := eng.Plan(ctx, e.ws, e.cfg, snap, restore.Options{KeepNew: keepNew, Providers: providerFlags(services, databases)})
 			if err != nil {
 				return err
 			}
@@ -88,14 +98,14 @@ Always preview first with --dry-run.`,
 				if services {
 					apply += " --services"
 				}
+				if databases {
+					apply += " --databases"
+				}
 				fmt.Fprintf(out, "DRY RUN — nothing was changed.\nTo apply this plan, run:\n\n  %s\n", apply)
 				return nil
 			}
 			if !yes {
-				n := len(plan.Actions)
-				if plan.ApplyServices {
-					n += len(plan.Services)
-				}
+				n := len(plan.Actions) + len(plan.AppliedServices())
 				ok, err := confirm(cmd, fmt.Sprintf("Apply %d change(s) to %s? A recovery snapshot is saved first. [y/N] ", n, e.ws.Root))
 				if err != nil {
 					return err
@@ -120,6 +130,7 @@ Always preview first with --dry-run.`,
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "do not ask for confirmation")
 	cmd.Flags().BoolVar(&keepNew, "keep-new", false, "keep files created since the snapshot instead of deleting them")
 	cmd.Flags().BoolVar(&services, "services", false, "also start/stop Docker Compose services to match the snapshot")
+	cmd.Flags().BoolVar(&databases, "databases", false, "also restore databases that have allow_restore: true (replaces their contents)")
 	return cmd
 }
 
@@ -167,13 +178,15 @@ func formatPlan(p *restore.Plan) string {
 		}
 		b.WriteString("\n")
 	}
-	if len(p.Services) > 0 {
-		b.WriteString("Services:\n")
+	for _, name := range providerOrder(p.Services) {
+		fmt.Fprintf(&b, "%s:\n", providerTitle(name))
 		for _, st := range p.Services {
-			fmt.Fprintf(&b, "  %-9s %s (%s)\n", st.Action, st.Subject, st.Detail)
+			if st.Provider == name {
+				fmt.Fprintf(&b, "  %-9s %s (%s)\n", st.Action, st.Subject, st.Detail)
+			}
 		}
-		if !p.ApplyServices {
-			b.WriteString("  Not applied: add --services to start/stop services.\n")
+		if !p.ApplyProviders[name] {
+			fmt.Fprintf(&b, "  Not applied: %s\n", providerFlagHint(name))
 		}
 		b.WriteString("\n")
 	}
@@ -219,7 +232,12 @@ func formatPlan(p *restore.Plan) string {
 
 func reportRestore(w io.Writer, name string, res *restore.Result) error {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Applied %d change(s) from %q.\n", len(res.Applied), name)
+	switch {
+	case len(res.Applied) > 0:
+		fmt.Fprintf(&b, "Restored %d %s from %q.\n", len(res.Applied), plural(len(res.Applied), "file change", "file changes"), name)
+	case len(res.Services) > 0:
+		fmt.Fprintf(&b, "Files already matched %q.\n", name)
+	}
 	if len(res.Conflicts) > 0 {
 		b.WriteString("\nSkipped:\n")
 		for _, c := range res.Conflicts {
@@ -241,9 +259,16 @@ func reportRestore(w io.Writer, name string, res *restore.Result) error {
 		b.WriteString("Verified: every changed file matches the snapshot.\n")
 	}
 	serviceFailed := false
-	if len(res.Services) > 0 {
-		b.WriteString("\nServices:\n")
+	var steps []provider.Step
+	for _, r := range res.Services {
+		steps = append(steps, r.Step)
+	}
+	for _, name := range providerOrder(steps) {
+		fmt.Fprintf(&b, "\n%s:\n", providerTitle(name))
 		for _, r := range res.Services {
+			if r.Step.Provider != name {
+				continue
+			}
 			status := "ok"
 			if r.Err != nil {
 				status = "FAILED: " + r.Err.Error()
@@ -254,8 +279,15 @@ func reportRestore(w io.Writer, name string, res *restore.Result) error {
 	}
 	if res.Recovery != nil {
 		undo := "rewind restore " + res.Recovery.Name
-		if len(res.Services) > 0 {
+		used := map[string]bool{}
+		for _, r := range res.Services {
+			used[r.Step.Provider] = true
+		}
+		if used[docker.Name] {
 			undo += " --services"
+		}
+		if used[postgres.Name] {
+			undo += " --databases"
 		}
 		fmt.Fprintf(&b, "\nTo undo: %s\n", undo)
 	}
@@ -266,4 +298,37 @@ func reportRestore(w io.Writer, name string, res *restore.Result) error {
 		return errRestoreIncomplete
 	}
 	return nil
+}
+
+// providerFlags maps command-line opt-ins to provider names.
+func providerFlags(services, databases bool) []string {
+	var out []string
+	if services {
+		out = append(out, docker.Name)
+	}
+	if databases {
+		out = append(out, postgres.Name)
+	}
+	return out
+}
+
+func providerFlagHint(name string) string {
+	switch name {
+	case docker.Name:
+		return "add --services to start/stop services."
+	case postgres.Name:
+		return "add --databases to restore databases."
+	}
+	return name + " steps are not applied."
+}
+
+// providerOrder returns the providers that have steps, in first-seen order.
+func providerOrder(steps []provider.Step) []string {
+	var out []string
+	for _, s := range steps {
+		if !slices.Contains(out, s.Provider) {
+			out = append(out, s.Provider)
+		}
+	}
+	return out
 }

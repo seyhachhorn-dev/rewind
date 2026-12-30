@@ -59,7 +59,7 @@ func TestDiffAndRestoreWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restore: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "Applied 3 change(s)") || !strings.Contains(out, "Verified") {
+	if !strings.Contains(out, "Restored 3 file changes") || !strings.Contains(out, "Verified") {
 		t.Errorf("restore output:\n%s", out)
 	}
 	if b, _ := os.ReadFile(filepath.Join(project, "main.go")); string(b) != "package main\n" {

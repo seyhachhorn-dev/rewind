@@ -11,6 +11,7 @@ import (
 	"github.com/seyhachhorn-dev/rewind/internal/manifest"
 	"github.com/seyhachhorn-dev/rewind/internal/provider"
 	"github.com/seyhachhorn-dev/rewind/internal/provider/docker"
+	"github.com/seyhachhorn-dev/rewind/internal/provider/postgres"
 	"github.com/seyhachhorn-dev/rewind/internal/snapshot"
 )
 
@@ -186,8 +187,11 @@ func writeDiffNotes(b *strings.Builder, res diff.Result, warnings []string) {
 }
 
 func providerTitle(name string) string {
-	if name == docker.Name {
+	switch name {
+	case docker.Name:
 		return "Docker services"
+	case postgres.Name:
+		return "Databases"
 	}
 	return name
 }

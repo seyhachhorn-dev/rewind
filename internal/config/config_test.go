@@ -113,3 +113,39 @@ func TestParseKeepsDefaultsForOmittedKeys(t *testing.T) {
 		t.Errorf("explicit empty list not honored: %v", cfg.Snapshot.Sensitive)
 	}
 }
+
+func TestDatabaseValidation(t *testing.T) {
+	ok := func(extra string) string {
+		return "version: 1\ndatabases:\n  - name: app\n    type: postgres\n    database: app_dev\n    user: postgres\n" + extra
+	}
+	good := []string{
+		ok("    compose_service: db\n"),
+		ok("    host: localhost\n    port: 5433\n"),
+		ok("    host: 127.0.0.1\n"),
+		ok("    host: /var/run/postgresql\n    allow_restore: true\n"),
+	}
+	for _, y := range good {
+		if _, err := Parse([]byte(y)); err != nil {
+			t.Errorf("valid config rejected: %v\n%s", err, y)
+		}
+	}
+	bad := map[string]string{
+		"remote host":       ok("    host: db.prod.example.com\n"),
+		"remote ip":         ok("    host: 10.0.0.5\n"),
+		"neither":           ok(""),
+		"both":              ok("    host: localhost\n    compose_service: db\n"),
+		"password field":    ok("    compose_service: db\n    password: hunter2\n"),
+		"injection in name": "version: 1\ndatabases:\n  - name: app\n    type: postgres\n    database: \"x; DROP DATABASE y\"\n    user: u\n    host: localhost\n",
+		"system db":         "version: 1\ndatabases:\n  - name: app\n    type: postgres\n    database: postgres\n    user: u\n    host: localhost\n",
+		"wrong type":        "version: 1\ndatabases:\n  - name: app\n    type: mysql\n    database: d\n    user: u\n    host: localhost\n",
+		"socket traversal":  ok("    host: /tmp/../etc\n"),
+		"duplicate": "version: 1\ndatabases:\n" +
+			"  - {name: a, type: postgres, database: d, user: u, host: localhost}\n" +
+			"  - {name: a, type: postgres, database: e, user: u, host: localhost}\n",
+	}
+	for name, y := range bad {
+		if _, err := Parse([]byte(y)); err == nil {
+			t.Errorf("%s: invalid config accepted", name)
+		}
+	}
+}

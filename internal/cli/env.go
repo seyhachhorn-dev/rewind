@@ -13,6 +13,7 @@ import (
 	"github.com/seyhachhorn-dev/rewind/internal/manifest"
 	"github.com/seyhachhorn-dev/rewind/internal/provider"
 	"github.com/seyhachhorn-dev/rewind/internal/provider/docker"
+	"github.com/seyhachhorn-dev/rewind/internal/provider/postgres"
 	"github.com/seyhachhorn-dev/rewind/internal/snapshot"
 	"github.com/seyhachhorn-dev/rewind/internal/storage/blob"
 	"github.com/seyhachhorn-dev/rewind/internal/storage/metadata"
@@ -86,15 +87,16 @@ func openWorkspace(ctx context.Context, g *globals) (*env, error) {
 			LockDir:   dirs.State,
 			Version:   buildinfo.Get().Version,
 			Logger:    g.logger,
-			Providers: defaultProviders(),
+			Providers: defaultProviders(cfg),
 		},
 	}, nil
 }
 
-// defaultProviders lists the service providers rewind runs. Add new
-// providers here.
-func defaultProviders() []provider.Provider {
-	return []provider.Provider{docker.New()}
+// defaultProviders lists the service providers rewind runs, in the order
+// their restore steps are applied: Docker first, so a Compose database
+// service is running before the Postgres provider restores into it.
+func defaultProviders(cfg config.Project) []provider.Provider {
+	return []provider.Provider{docker.New(), postgres.New(cfg.Databases)}
 }
 
 // providerByName returns the registered provider with the given name.
@@ -108,7 +110,7 @@ func (e *env) providerByName(name string) provider.Provider {
 }
 
 func (e *env) providerEnv() provider.Env {
-	return provider.Env{Root: e.ws.Root, Logger: e.engine.Logger}
+	return provider.Env{Root: e.ws.Root, Logger: e.engine.Logger, Blobs: e.engine.Blobs}
 }
 
 func formatBytes(n int64) string {

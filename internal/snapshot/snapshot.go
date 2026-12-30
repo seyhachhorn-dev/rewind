@@ -57,7 +57,9 @@ func (e *Engine) Lock(ws metadata.Workspace) (*lock.Lock, error) {
 type SaveResult struct {
 	Snapshot metadata.Snapshot
 	Manifest *manifest.Manifest
-	NewBytes int64 // bytes newly added to the blob store
+	NewBytes int64 // bytes newly added to the blob store by file capture
+	// ProviderBytes is the size of blobs stored by providers (e.g. dumps).
+	ProviderBytes int64
 }
 
 // Save captures the workspace and records it as a new snapshot.
@@ -150,7 +152,7 @@ func (e *Engine) save(ctx context.Context, ws metadata.Workspace, cfg config.Pro
 		Status:    manifest.StatusComplete,
 		Files:     []manifest.File{},
 	}
-	var newBytes int64
+	var newBytes, providerBytes int64
 	partial := func(warning string) {
 		m.Status = manifest.StatusPartial
 		if warning != "" {
@@ -211,7 +213,7 @@ func (e *Engine) save(ctx context.Context, ws metadata.Workspace, cfg config.Pro
 	// Service providers. Their failures are reported as warnings but do not
 	// mark the snapshot partial: files and Git, the core of the snapshot,
 	// were captured fully.
-	penv := provider.Env{Root: ws.Root, Logger: e.Logger}
+	penv := provider.Env{Root: ws.Root, Logger: e.Logger, Blobs: e.Blobs}
 	for _, p := range e.Providers {
 		ok, err := p.Detect(ctx, penv)
 		if err != nil {
@@ -221,8 +223,8 @@ func (e *Engine) save(ctx context.Context, ws metadata.Workspace, cfg config.Pro
 		if !ok {
 			continue
 		}
-		state, warnings, err := p.Capture(ctx, penv)
-		for _, w := range warnings {
+		c, err := p.Capture(ctx, penv)
+		for _, w := range c.Warnings {
 			m.Warnings = append(m.Warnings, p.Name()+": "+w)
 		}
 		if err != nil {
@@ -232,7 +234,20 @@ func (e *Engine) save(ctx context.Context, ws metadata.Workspace, cfg config.Pro
 		if m.Providers == nil {
 			m.Providers = map[string]json.RawMessage{}
 		}
-		m.Providers[p.Name()] = state
+		m.Providers[p.Name()] = c.State
+		if len(c.Blobs) > 0 {
+			if m.ProviderBlobs == nil {
+				m.ProviderBlobs = map[string][]string{}
+			}
+			m.ProviderBlobs[p.Name()] = c.Blobs
+			for _, h := range c.Blobs {
+				if ok, _ := e.Blobs.Has(h); ok {
+					if size, err := e.Blobs.Size(h); err == nil {
+						providerBytes += size
+					}
+				}
+			}
+		}
 	}
 
 	m.Sort()
@@ -263,7 +278,7 @@ func (e *Engine) save(ctx context.Context, ws metadata.Workspace, cfg config.Pro
 		return SaveResult{}, err
 	}
 	e.Logger.Info("snapshot saved", "id", snap.ID, "name", snap.Name, "files", snap.FileCount, "status", snap.Status)
-	return SaveResult{Snapshot: snap, Manifest: m, NewBytes: newBytes}, nil
+	return SaveResult{Snapshot: snap, Manifest: m, NewBytes: newBytes, ProviderBytes: providerBytes}, nil
 }
 
 // Load reads and validates a snapshot's manifest. The manifest blob's hash

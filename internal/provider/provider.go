@@ -15,12 +15,25 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+
+	"github.com/seyhachhorn-dev/rewind/internal/storage/blob"
 )
 
 // Env is what a provider may use. Providers must stay within Root.
 type Env struct {
 	Root   string // canonical workspace root
 	Logger *slog.Logger
+	// Blobs stores large captured content (e.g. database dumps). Hashes of
+	// stored blobs must be returned in Captured.Blobs so that they are
+	// verified before restore and kept by garbage collection.
+	Blobs *blob.Store
+}
+
+// Captured is the result of Provider.Capture.
+type Captured struct {
+	State    json.RawMessage // must never contain secret values
+	Blobs    []string        // hashes of blobs the state references
+	Warnings []string
 }
 
 // Provider captures and compares one kind of state.
@@ -30,9 +43,8 @@ type Provider interface {
 	// Detect reports whether the provider applies to the workspace. It must
 	// be cheap and must not contact external services.
 	Detect(ctx context.Context, env Env) (bool, error)
-	// Capture returns the provider's current state as JSON, plus warnings.
-	// The state must never contain secret values.
-	Capture(ctx context.Context, env Env) (json.RawMessage, []string, error)
+	// Capture records the provider's current state.
+	Capture(ctx context.Context, env Env) (Captured, error)
 	// Describe renders a captured state as human-readable lines.
 	Describe(state json.RawMessage) ([]string, error)
 	// Diff compares a captured state with the current state.
@@ -68,6 +80,9 @@ type Step struct {
 	Subject  string // e.g. a service name
 	Target   string // provider-defined identifier, e.g. a container ID
 	Detail   string // human-readable reason
+	// Data is a provider-defined payload carried from PlanRestore to Apply,
+	// so providers need not keep state between the two calls.
+	Data json.RawMessage
 }
 
 // Result reports the outcome of a step.

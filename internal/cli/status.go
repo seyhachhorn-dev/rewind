@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/seyhachhorn-dev/rewind/internal/config"
 	"github.com/seyhachhorn-dev/rewind/internal/provider/docker"
 	"github.com/seyhachhorn-dev/rewind/internal/provider/git"
 )
@@ -44,13 +45,21 @@ func newStatusCommand(g *globals) *cobra.Command {
 			}
 
 			if ok, _ := docker.New().Detect(ctx, e.providerEnv()); ok {
-				if data, _, err := docker.New().Capture(ctx, e.providerEnv()); err != nil {
+				if c, err := docker.New().Capture(ctx, e.providerEnv()); err != nil {
 					fmt.Fprintf(&b, "Services:  unavailable (%v)\n", err)
 				} else {
 					var st docker.State
-					json.Unmarshal(data, &st)
+					json.Unmarshal(c.State, &st)
 					fmt.Fprintf(&b, "Services:  %s\n", dockerSummary(st))
 				}
+			}
+
+			for _, db := range e.cfg.Databases {
+				restore := "restore not allowed"
+				if db.AllowRestore {
+					restore = "restore allowed"
+				}
+				fmt.Fprintf(&b, "Database:  %s (%s via %s; %s)\n", db.Name, db.Database, dbTarget(db), restore)
 			}
 
 			snaps, err := e.db.ListSnapshots(ctx, e.ws.ID)
@@ -69,4 +78,11 @@ func newStatusCommand(g *globals) *cobra.Command {
 			return err
 		},
 	}
+}
+
+func dbTarget(db config.Database) string {
+	if db.ComposeService != "" {
+		return "compose service " + db.ComposeService
+	}
+	return db.Host
 }
