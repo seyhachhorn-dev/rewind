@@ -1,5 +1,10 @@
 # MVP Scope (v0.1.0)
 
+> **Historical document.** This records the scope of the v0.1.0 release
+> (files and Git only). Docker Compose and PostgreSQL support has since been
+> added on `main`. For current requirements see [PRD.md](PRD.md); for
+> feature status see [CORE_FEATURES.md](CORE_FEATURES.md).
+
 The first functional release covers **filesystem and Git snapshots only**
 for a single workspace on Linux.
 

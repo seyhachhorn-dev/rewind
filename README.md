@@ -2,162 +2,205 @@
 
 **Git saves your code. Rewind saves your workspace.**
 
-Rewind is a local-first tool for capturing, comparing, and restoring
-development workspace state. It goes beyond Git, covering untracked files,
-uncommitted changes, configuration, and (in later releases) Docker
-Compose services and local PostgreSQL databases.
+Rewind is a local-first command-line tool that captures, compares, and
+restores the state of a development workspace: tracked *and* untracked
+files, Git state, Docker Compose services, and local PostgreSQL databases.
+It is a single Go binary with no server, account, or network dependency.
 
-> **Status:** early development (v0.1.0). The file and Git snapshot MVP
-> works: save, diff, and restore. See the [roadmap](docs/ROADMAP.md). It is not yet battle-tested; do not
-> rely on Rewind as your only backup.
+> **Status: early development.** The files-and-Git core (v0.1.x) and the
+> Docker Compose and PostgreSQL integrations (on `main`, to be released as
+> v0.2.0) are implemented and tested, but Rewind is not yet battle-tested.
+> Do not rely on it as your only backup. Linux only.
 
-## Install from source
+## The problem
 
-Requires Go 1.26+ on Linux.
+Git versions committed source code. Everything else a developer depends on
+is unprotected:
+
+- uncommitted and untracked work, local configuration, and scratch files;
+- the database a migration just broke;
+- which containers were running, on which images and ports;
+- the state before an AI coding agent edited thirty files, added
+  dependencies, and changed configuration.
+
+Recovering from these usually means reconstructing the environment by hand.
+Rewind lets you **checkpoint before something risky, inspect what changed,
+and roll back with one command**, safely.
+
+## Goals
+
+- **Safe by default:** never silently overwrite or destroy developer data.
+  Every restore is previewable and undoable.
+- **Local-first:** works offline; all data stays on your machine.
+- **Explicit control:** nothing sensitive or external (secrets, databases,
+  services) is touched unless you opt in.
+- **Lightweight:** one static binary, a handful of dependencies, fast on
+  ordinary projects.
+
+## Core features
+
+| Feature | Status |
+|---|---|
+| Workspace initialization and discovery | ✅ Implemented |
+| Snapshots of tracked and untracked files, modes, and symlinks | ✅ Implemented |
+| Git state: branch, HEAD, upstream, staged vs unstaged changes | ✅ Implemented |
+| Content-addressable, deduplicated, integrity-checked storage | ✅ Implemented |
+| `diff`: compare the workspace with a snapshot | ✅ Implemented |
+| Safe restore: dry run, recovery snapshot, verification | ✅ Implemented |
+| Docker Compose service capture and restore (`--services`) | ✅ Implemented |
+| PostgreSQL snapshots and swap-based restore (`--databases`) | ✅ Implemented |
+| AI coding agent checkpoints | 🟡 Manual workflow today; hooks planned |
+| Garbage collection, retention, compression, encryption | ⏳ Planned (Phase 6) |
+| `rewind switch` context switching | ⏳ Planned (Phase 7) |
+| Background agent and local dashboard (Rewind Studio) | ⏳ Planned (Phase 9) |
+
+Details for each feature: [docs/CORE_FEATURES.md](docs/CORE_FEATURES.md).
+
+## Technology stack
+
+Go 1.26 · [Cobra](https://github.com/spf13/cobra) (CLI) ·
+[go.yaml.in/yaml/v3](https://github.com/yaml/go-yaml) (configuration) ·
+[modernc.org/sqlite](https://modernc.org/sqlite) (pure-Go SQLite for
+metadata) · SHA-256 content-addressable blob store · the `git`,
+`docker compose`, and PostgreSQL client CLIs for integrations.
+Rationale and alternatives: [docs/TECH_STACK.md](docs/TECH_STACK.md).
+
+## Installation
+
+Requires Linux and Go 1.26 or newer. Integrations additionally need `git`,
+Docker with Compose v2+, and (for host-mode databases) PostgreSQL client
+tools.
 
 ```bash
 git clone https://github.com/seyhachhorn-dev/rewind
 cd rewind
-make build          # produces ./bin/rewind
-make install        # or install into $(go env GOPATH)/bin
+make install        # installs rewind into $(go env GOPATH)/bin
+rewind version
 ```
+
+Make sure `$(go env GOPATH)/bin` (usually `~/go/bin`) is on your `PATH`.
+Prebuilt release binaries are planned ([roadmap](docs/ROADMAP.md)).
 
 ## Usage
 
 ```bash
 cd my-project
-rewind init                          # creates .rewind/config.yaml
-rewind save before-ai-agent          # snapshot files + Git state
-rewind list                          # all snapshots in this workspace
-rewind inspect before-ai-agent       # details; --files, --verify
-rewind status                        # workspace, Git, latest snapshot
-rewind diff before-ai-agent          # what changed since the snapshot
-rewind restore before-ai-agent -n    # dry run: show the restore plan
-rewind restore before-ai-agent       # restore (asks; saves a recovery snapshot first)
-rewind delete before-ai-agent        # asks for confirmation (or --yes)
+rewind init                          # creates .rewind/config.yaml (safe to commit)
+rewind save before-agent             # snapshot the workspace
+rewind list                          # snapshots in this workspace
+rewind status                        # workspace, Git, services, latest snapshot
+rewind inspect before-agent --files  # details; --verify re-hashes all content
+rewind diff before-agent             # what changed since the snapshot
+rewind restore before-agent -n       # dry run: print the restore plan
+rewind restore before-agent          # asks y/N, saves a recovery snapshot, restores
+rewind delete before-agent           # asks y/N (or --yes)
 ```
+
+Snapshots are referenced by name or by an ID prefix of at least four
+characters. A mistyped name suggests the closest match.
 
 ### Checkpointing an AI coding agent
 
 ```bash
 rewind save before-agent
-# ... run Claude Code, Codex, etc. ...
+# ... run Claude Code, Codex, or another agent ...
 rewind diff before-agent
 rewind restore before-agent --dry-run
 rewind restore before-agent          # prints: To undo: rewind restore recovery-…
 ```
 
+Rewind is a checkpoint and recovery tool, **not a sandbox**. It cannot undo
+what happens outside the workspace (network calls, other directories,
+`git push`), and it cannot restore sensitive files such as `.env` unless
+you opted them in.
+
+### Services and databases
+
+```bash
+rewind restore before-agent --services       # also start/stop Compose services
+rewind restore before-migration --databases  # also replace configured databases
+```
+
+Databases are only touched if you list them in `.rewind/config.yaml` and
+set `allow_restore: true`. Only local targets (a Compose service, or
+`localhost` / `127.0.0.1` / `::1` / a Unix socket) are accepted:
+
+```yaml
+databases:
+  - name: app
+    type: postgres
+    compose_service: db      # tools run inside the container
+    database: app_dev
+    user: postgres
+    allow_restore: true
+```
+
+### What restore changes and never changes
+
 Restore rewrites modified and deleted files, deletes files created since
 the snapshot (`--keep-new` keeps them), and reverts permission changes.
-With `--services` it also starts and stops Compose services to match the
-snapshot. It only runs `docker compose up` and `docker stop`, never removes
-containers, volumes or images, and never pulls images.
-It never touches ignored, excluded, or sensitive files, or Git branches,
-HEAD, and the staging area; it reports Git drift instead. Before changing
-anything it verifies the snapshot and saves a recovery snapshot, so every
-restore can be undone.
+Before changing anything it verifies the snapshot's content and saves a
+**recovery snapshot** of the current state.
 
-Rewind is a checkpoint tool, not a sandbox. It cannot undo what an agent
-does outside the workspace (network calls, other directories, databases,
-`git push`), and it cannot restore `.env` or other sensitive files unless
-you opted them in with `snapshot.include`.
+It never touches ignored, excluded, or sensitive files (for example
+`node_modules/`, `.env`); Git branches, HEAD, or the staging area (drift is
+reported instead); or Rewind's own `.rewind/` settings.
 
-Snapshots are referenced by name or by an ID prefix of at least 4
-characters. Names may contain letters, digits, `.`, `_` and `-`.
+## Architecture overview
 
-### What a snapshot contains
+```mermaid
+flowchart LR
+    dev["Developer or AI agent"] --> cli["rewind CLI"]
+    cli --> core["Snapshot, diff and restore engines"]
+    core --> fs["Workspace files"]
+    core --> git["git CLI"]
+    core --> prov["Service providers"]
+    prov --> docker["docker compose"]
+    prov --> pg["PostgreSQL tools"]
+    core --> store["Blob store and SQLite metadata in XDG data dir"]
+```
 
-- Tracked and untracked files, except those matched by `.gitignore`,
-  `snapshot.exclude` (e.g. `node_modules/`), or `snapshot.sensitive`
-  (e.g. `.env`). Files larger than `snapshot.max_file_size_mb` (100) are
-  skipped. `snapshot.include` overrides all of these.
-- File modes and symlinks (recorded, never followed).
-- Git branch, HEAD, upstream, and per-file staged/unstaged status, plus the
-  staged version of each staged file.
-- Docker Compose services (if the workspace root has a compose file): each
-  service's image, ports, and whether it was running and healthy.
-  Environment values from the compose file or `.env` are never recorded.
-- PostgreSQL databases you list in `.rewind/config.yaml` (a `pg_dump` per
-  save). See [Databases](#databases).
-
-Files are captured one after another, not as an atomic point-in-time
-copy. If a file changes mid-capture, the snapshot is marked **partial** and
-the save output says which file.
-
-`rewind init` is safe to run more than once. It refuses to initialize your
-home directory, the filesystem root, a directory inside another workspace,
-or anything that overlaps Rewind's own storage.
-
-### Where data lives
+Files and Git are the core of every snapshot. Service providers (Docker
+Compose, PostgreSQL) add optional sections. Content lives in a SHA-256
+content-addressable blob store, and each snapshot is a validated JSON
+manifest indexed in SQLite. See [docs/HLD.md](docs/HLD.md) and
+[docs/LLD.md](docs/LLD.md).
 
 | What | Location |
 |---|---|
 | Workspace config (safe to commit) | `<project>/.rewind/config.yaml` |
-| Snapshot data and metadata | `$XDG_DATA_HOME/rewind` (default `~/.local/share/rewind`, mode 0700) |
-| Global config (planned) | `$XDG_CONFIG_HOME/rewind/config.yaml` |
-| Cache (planned) | `$XDG_CACHE_HOME/rewind` |
+| Snapshot content and metadata | `$XDG_DATA_HOME/rewind` (default `~/.local/share/rewind`, mode 0700) |
+| Workspace locks | `$XDG_STATE_HOME/rewind` (default `~/.local/state/rewind`) |
 
-Snapshot data is never written inside your project.
-
-### Databases
-
-List local development databases in `.rewind/config.yaml`:
-
-```yaml
-databases:
-  - name: app                # rewind's name for it
-    type: postgres
-    compose_service: db      # recommended: tools run inside the container
-    database: app_dev
-    user: postgres
-    allow_restore: true      # required before rewind will replace it
-  - name: legacy
-    type: postgres
-    host: localhost          # only localhost, 127.0.0.1, ::1 or a socket dir
-    port: 5432
-    database: legacy_dev
-    user: dev                # password from PGPASSWORD or ~/.pgpass
-```
-
-```bash
-rewind save before-migration
-# ... run the migration ...
-rewind diff before-migration                  # tables created/dropped, row counts
-rewind restore before-migration --databases   # needs allow_restore: true
-```
-
-Restore loads the dump into a temporary database and swaps it in only if
-that succeeds, so a failed restore never damages the current database. The
-current contents are dumped into the recovery snapshot first, and open
-connections to the database are closed. Remote hosts are rejected, so a
-production database cannot be targeted by mistake.
-
-### Secrets
-
-Files matching `snapshot.sensitive` in the config (`.env`, `.env.*`, private
-keys, `.npmrc`, Terraform state, …) are never captured unless you list them
-in `snapshot.include`.
-
-Rewind gives you checkpoints and recovery. It is **not** a security sandbox
-for AI coding agents or anything else.
-
-### Environment variables
-
-| Variable | Purpose |
+| Environment variable | Purpose |
 |---|---|
 | `REWIND_LOG_LEVEL` | `debug`, `info`, `warn` (default), `error`; logs go to stderr |
 | `REWIND_ALLOW_ROOT` | set to `1` to allow running as root (not recommended) |
-| `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_STATE_HOME` | standard overrides; relative values are ignored |
+| `XDG_DATA_HOME`, `XDG_STATE_HOME`, … | standard overrides; relative values are ignored |
 
-## Development
+## Development status
 
-```bash
-make check   # vet + race-enabled tests + gofmt check (what CI runs)
-make build
-```
+| Release | Contents |
+|---|---|
+| v0.1.0 | Files and Git: init, save, list, inspect, diff, restore, delete |
+| v0.1.1 | Snapshot name suggestions, clearer dry-run output |
+| `main` (planned v0.2.0) | Docker Compose and PostgreSQL providers |
+| Next | Phase 6: storage optimization, garbage collection, encryption |
 
-See [CONTRIBUTING.md](CONTRIBUTING.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
-and [docs/ROADMAP.md](docs/ROADMAP.md).
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [PRD](docs/PRD.md) | Product requirements, users, scope, acceptance criteria |
+| [Core features](docs/CORE_FEATURES.md) | Every feature, its status, behavior, and limits |
+| [Tech stack](docs/TECH_STACK.md) | Technologies, reasons, alternatives, trade-offs |
+| [High-level design](docs/HLD.md) | Architecture, components, flows, decisions |
+| [Low-level design](docs/LLD.md) | Packages, types, algorithms, sequence diagrams |
+| [Database design](docs/DATABASE_DESIGN.md) | SQLite schema, migrations, integrity |
+| [Storage design](docs/STORAGE_DESIGN.md) | Blob store, manifests, crash safety |
+| [Security](docs/SECURITY.md) | Threat model, safeguards, known limitations |
+| [Roadmap](docs/ROADMAP.md) | Phases, status, risks |
+| [Contributing](CONTRIBUTING.md) | Setup, conventions, PR process |
 
 ## License
 
