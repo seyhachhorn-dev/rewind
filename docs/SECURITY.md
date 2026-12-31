@@ -311,7 +311,7 @@ Status: ✅ Implemented ([`internal/provider/postgres`](../internal/provider/pos
 | Repository config is otherwise trusted | `core.fsmonitor` is disabled. Other config affecting the commands used (e.g. `core.excludesFile`) is honored as Git would honor it |
 | Symlink targets are restored as recorded | Including targets outside the workspace (with a warning) |
 | No audit log | Restores are logged only at the configured log level |
-| Interrupted database swap | A crash between the two renames leaves the original database renamed to `<db>_rewind_old`. Data is not lost (it is also in the recovery snapshot, and the next restore aborts because `<db>` cannot be backed up), but Rewind does not yet detect or repair this state automatically. Recover by renaming `<db>_rewind_old` back to `<db>` |
+| Database left closed to connections | If a restore is interrupted after disabling connections but before the first rename, the database exists but refuses connections. Rewind cannot tell this apart from a deliberate setting, so it reports the cause and the fix (`ALTER DATABASE … ALLOW_CONNECTIONS true`) instead of changing it. An interruption *between* the renames is repaired automatically (see [LLD: failure recovery](LLD.md)) |
 
 ## Reporting a vulnerability
 

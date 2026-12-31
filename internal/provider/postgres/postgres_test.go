@@ -31,6 +31,8 @@ type fake struct {
 	failRestore   bool
 	failDump      bool
 	exists        bool
+	closed        bool     // the database refuses connections
+	databases     []string // names present in pg_database
 	sql           []string
 }
 
@@ -60,7 +62,12 @@ func (f *fake) run(_ context.Context, _ string, _ config.Database, tool string, 
 		f.sql = append(f.sql, q)
 		switch {
 		case q == "SHOW server_version":
+			if f.closed {
+				return errors.New(`psql: error: FATAL:  database "app_dev" is not currently accepting connections`)
+			}
 			fmt.Fprintln(stdout, f.serverVersion)
+		case strings.HasPrefix(q, "SELECT datname FROM pg_database"):
+			fmt.Fprintln(stdout, strings.Join(f.databases, "\n"))
 		case q == "SHOW server_version_num":
 			fmt.Fprintln(stdout, "170002")
 		case strings.HasPrefix(q, "SELECT pg_encoding_to_char"):
@@ -76,6 +83,7 @@ func newFake() *fake {
 	return &fake{
 		serverVersion: "17.2", dumpTool: "pg_dump (PostgreSQL) 17.2", restoreTool: "pg_restore (PostgreSQL) 17.2",
 		dump: "PGDMP-fake-dump", tables: "public.users\t3\npublic.orders\t10\n", exists: true,
+		databases: []string{"app_dev"},
 	}
 }
 
@@ -266,6 +274,162 @@ func TestHelpers(t *testing.T) {
 	want := "table public.a: 1 → 5 rows|table public.b dropped (had 2 rows)|table public.c created (0 rows)"
 	if strings.Join(got, "|") != want {
 		t.Errorf("compareTables = %q", got)
+	}
+}
+
+// assertOrder checks that each statement appears in sql, in this order.
+func assertOrder(t *testing.T, sql []string, order ...string) {
+	t.Helper()
+	joined := strings.Join(sql, "\n")
+	pos := 0
+	for _, want := range order {
+		i := strings.Index(joined[pos:], want)
+		if i < 0 {
+			t.Fatalf("statement %q missing or out of order in:\n%s", want, joined)
+		}
+		pos += i + len(want)
+	}
+}
+
+func TestCaptureRepairsInterruptedSwap(t *testing.T) {
+	// A restore was killed after renaming app_dev away and before renaming
+	// the temporary database into place.
+	f := newFake()
+	f.databases = []string{"app_dev_rewind_old"}
+	c, err := NewWithRunner([]config.Database{appDB}, f.run).Capture(context.Background(), env(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertOrder(t, f.sql,
+		`ALTER DATABASE "app_dev_rewind_old" RENAME TO "app_dev"`,
+		`ALTER DATABASE "app_dev" ALLOW_CONNECTIONS true`,
+		`SHOW server_version`,
+	)
+	if len(c.Warnings) != 1 || !strings.Contains(c.Warnings[0], "interrupted") || strings.Contains(c.Warnings[0], "not captured") {
+		t.Errorf("warnings = %v", c.Warnings)
+	}
+	if st, _ := decodeState(c.State); st.Databases[0].Error != "" {
+		t.Errorf("capture failed after repair: %s", st.Databases[0].Error)
+	}
+}
+
+func TestNoRepairWhenOriginalExists(t *testing.T) {
+	// Both exist: the swap completed and only the final DROP was missed.
+	// The current database must be left alone.
+	f := newFake()
+	f.databases = []string{"app_dev", "app_dev_rewind_old"}
+	c, _ := NewWithRunner([]config.Database{appDB}, f.run).Capture(context.Background(), env(t))
+	for _, q := range f.sql {
+		if strings.Contains(q, "RENAME") || strings.Contains(q, "ALLOW_CONNECTIONS") {
+			t.Errorf("unexpected repair statement: %s", q)
+		}
+	}
+	if len(c.Warnings) != 0 {
+		t.Errorf("warnings = %v", c.Warnings)
+	}
+}
+
+func TestRestoreRepairsBeforeDroppingLeftovers(t *testing.T) {
+	e := env(t)
+	f := newFake()
+	f.databases = []string{"app_dev_rewind_old"}
+	NewWithRunner([]config.Database{appDB}, f.run).Apply(context.Background(), e, []provider.Step{restoreStep(t, e)})
+	// The rename back must come before any DROP of the old database;
+	// otherwise the cleanup would destroy the only copy of the original.
+	assertOrder(t, f.sql,
+		`ALTER DATABASE "app_dev_rewind_old" RENAME TO "app_dev"`,
+		`DROP DATABASE IF EXISTS "app_dev_rewind_old"`,
+	)
+}
+
+func TestClosedDatabaseExplainsFix(t *testing.T) {
+	f := newFake()
+	f.closed = true
+	c, _ := NewWithRunner([]config.Database{appDB}, f.run).Capture(context.Background(), env(t))
+	st, _ := decodeState(c.State)
+	if !strings.Contains(st.Databases[0].Error, `ALTER DATABASE "app_dev" ALLOW_CONNECTIONS true`) {
+		t.Errorf("error = %q", st.Databases[0].Error)
+	}
+	for _, q := range f.sql {
+		if strings.Contains(q, "ALLOW_CONNECTIONS") {
+			t.Error("rewind re-enabled connections it did not disable")
+		}
+	}
+}
+
+// startPostgres runs a throwaway postgres:17-alpine Compose project with
+// database app_dev and returns its env and a psql helper. It skips the test
+// if Docker or the image is unavailable (it never pulls).
+func startPostgres(t *testing.T) (provider.Env, func(database, sql string) string) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("short mode")
+	}
+	if err := exec.Command("docker", "image", "inspect", "postgres:17-alpine").Run(); err != nil {
+		t.Skip("docker or postgres:17-alpine not available")
+	}
+	e := env(t)
+	project := fmt.Sprintf("rewindpg%d%d", os.Getpid(), time.Now().UnixNano()%1000)
+	os.WriteFile(filepath.Join(e.Root, "compose.yaml"), []byte(fmt.Sprintf(`name: %s
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: test-only
+      POSTGRES_DB: app_dev
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "app_dev"]
+      interval: 1s
+`, project)), 0o644)
+	t.Cleanup(func() {
+		cmd := exec.Command("docker", "compose", "down", "--volumes", "--timeout", "1")
+		cmd.Dir = e.Root
+		cmd.Run()
+	})
+	up := exec.Command("docker", "compose", "up", "-d", "--pull", "never", "--wait")
+	up.Dir = e.Root
+	if out, err := up.CombinedOutput(); err != nil {
+		t.Fatalf("compose up: %v\n%s", err, out)
+	}
+	psql := func(database, sql string) string {
+		t.Helper()
+		cmd := exec.Command("docker", "compose", "exec", "-T", "db", "psql", "-U", "postgres", "-d", database, "-At", "-v", "ON_ERROR_STOP=1", "-c", sql)
+		cmd.Dir = e.Root
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("psql %q: %v\n%s", sql, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	return e, psql
+}
+
+func TestRealPostgresInterruptedSwap(t *testing.T) {
+	e, psql := startPostgres(t)
+	ctx := context.Background()
+	psql("app_dev", "CREATE TABLE users (id int); INSERT INTO users SELECT generate_series(1, 42)")
+
+	// Recreate the exact state of a restore killed between its renames.
+	psql("postgres", `ALTER DATABASE app_dev ALLOW_CONNECTIONS false`)
+	psql("postgres", `ALTER DATABASE app_dev RENAME TO app_dev_rewind_old`)
+
+	p := New([]config.Database{appDB})
+	c, err := p.Capture(ctx, e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Warnings) != 1 || !strings.Contains(c.Warnings[0], "interrupted") {
+		t.Fatalf("warnings = %v", c.Warnings)
+	}
+	if got := psql("app_dev", "SELECT count(*) FROM users"); got != "42" {
+		t.Errorf("users = %s, want 42", got)
+	}
+	if got := psql("postgres", "SELECT count(*) FROM pg_database WHERE datname LIKE '%rewind%'"); got != "0" {
+		t.Errorf("leftover rewind databases: %s", got)
+	}
+	st, _ := decodeState(c.State)
+	if st.Databases[0].Error != "" || len(st.Databases[0].Tables) != 1 {
+		t.Errorf("capture after repair = %+v", st.Databases[0])
 	}
 }
 

@@ -543,7 +543,9 @@ pool for hashing in `Store` and `Hash`.
 | Restore: recovery snapshot incomplete | Nothing changed; recovery snapshot kept | Fix the cause (e.g. start the database) and retry |
 | Restore: crash during file apply | Some paths restored; temp files `.rewind-tmp-*` possibly left (ignored by scans) | `rewind restore <recovery>` returns to the pre-restore state |
 | Restore: `pg_restore` fails | Temporary database dropped; original intact | Fix and retry |
-| Restore: crash between the two database renames | `<db>_rewind_old` exists, `<db>` missing | The data is safe: it is in `<db>_rewind_old` and in the recovery snapshot's dump. The next restore aborts before any cleanup, because the recovery capture of the missing `<db>` fails (`ErrRecoveryIncomplete`). Manual fix: rename `<db>_rewind_old` back. 💡 Proposed: detect this state and rename back automatically. |
+| Restore: crash between the two database renames | `<db>_rewind_old` exists, `<db>` missing | ✅ Repaired automatically. `postgres.recoverInterrupted` runs before every capture (every `save` and every recovery snapshot) and at the start of every database restore, before leftover cleanup. It renames `<db>_rewind_old` back to `<db>` and re-enables connections. This state can only arise from that crash, so the repair restores exactly the pre-restore state. The save prints a warning saying so. |
+| Restore: crash after disabling connections, before the first rename | `<db>` exists but refuses connections | Capture fails with an error naming the likely cause and the fix (`ALTER DATABASE "<db>" ALLOW_CONNECTIONS true`). Rewind does not change it automatically, because it cannot distinguish this from a deliberate setting. |
+| Restore: crash after the second rename, before dropping the old database | Both `<db>` (the restored snapshot) and `<db>_rewind_old` exist | `<db>` is left alone. The next restore drops `<db>_rewind_old`, whose content is in the interrupted restore's recovery snapshot. |
 | Process killed while holding the lock | Lock released by the kernel | None |
 
 ## 12. Sequence diagrams

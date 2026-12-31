@@ -102,6 +102,12 @@ func (p *Provider) Capture(ctx context.Context, env provider.Env) (provider.Capt
 	var out provider.Captured
 	var st State
 	for _, db := range p.dbs {
+		if repaired, err := p.recoverInterrupted(ctx, env, db); err != nil {
+			out.Warnings = append(out.Warnings, fmt.Sprintf("%s: could not check for an interrupted restore: %v", db.Name, firstLine(err.Error())))
+		} else if repaired {
+			out.Warnings = append(out.Warnings, fmt.Sprintf("%s: an earlier restore was interrupted; renamed %s back to %s (no data was lost)",
+				db.Name, derivedName(db.Database, "_rewind_old"), db.Database))
+		}
 		ds, err := p.captureOne(ctx, env, db)
 		if err != nil {
 			ds.Error = err.Error()
@@ -120,6 +126,14 @@ func (p *Provider) captureOne(ctx context.Context, env provider.Env, db config.D
 	ds := DBState{Name: db.Name, Database: db.Database, Target: target(db)}
 	ver, err := p.query(ctx, env, db, db.Database, "SHOW server_version")
 	if err != nil {
+		if strings.Contains(err.Error(), "not currently accepting connections") {
+			// Restore disables connections right before the swap. If it was
+			// interrupted in that window, the database stays closed. Rewind
+			// cannot tell that apart from a deliberate setting, so it says
+			// how to fix it instead of changing it.
+			return ds, fmt.Errorf("%s does not accept connections; if an interrupted rewind restore caused this, run: ALTER DATABASE %s ALLOW_CONNECTIONS true",
+				db.Database, quoteIdent(db.Database))
+		}
 		return ds, err
 	}
 	ds.ServerVersion = ver
@@ -408,7 +422,16 @@ func (p *Provider) restore(ctx context.Context, env provider.Env, db config.Data
 		force = " WITH (FORCE)"
 	}
 
-	// Leftovers from an interrupted earlier restore.
+	// Roll back an interrupted swap before cleaning up, or the cleanup
+	// below would drop the only live copy of the original database.
+	if _, err := p.recoverInterrupted(ctx, env, db); err != nil {
+		return err
+	}
+
+	// Leftovers from an interrupted earlier restore. With the original back
+	// in place, an existing old database is a completed restore's previous
+	// version (saved in that restore's recovery snapshot), and an existing
+	// temporary database is an unfinished pg_restore.
 	for _, name := range []string{tmp, old} {
 		if _, err := sql("DROP DATABASE IF EXISTS " + quoteIdent(name) + force); err != nil {
 			return err
@@ -493,6 +516,34 @@ func (p *Provider) verify(ctx context.Context, env provider.Env, db config.Datab
 		return fmt.Errorf("restored, but verification found differences: %s", strings.Join(diffs, "; "))
 	}
 	return nil
+}
+
+// recoverInterrupted rolls back a restore that was interrupted between its
+// two renames (original → <db>_rewind_old, temporary → original). That
+// sequence is the only way the original can be missing while
+// <db>_rewind_old exists, so renaming it back restores exactly the
+// pre-restore state; it is not destructive. It reports whether a repair
+// was made.
+func (p *Provider) recoverInterrupted(ctx context.Context, env provider.Env, db config.Database) (bool, error) {
+	old := derivedName(db.Database, "_rewind_old")
+	out, err := p.query(ctx, env, db, "postgres",
+		"SELECT datname FROM pg_database WHERE datname IN ("+quoteLiteral(db.Database)+", "+quoteLiteral(old)+")")
+	if err != nil {
+		return false, err
+	}
+	names := strings.Fields(out)
+	if slices.Contains(names, db.Database) || !slices.Contains(names, old) {
+		return false, nil
+	}
+	if _, err := p.query(ctx, env, db, "postgres", "ALTER DATABASE "+quoteIdent(old)+" RENAME TO "+quoteIdent(db.Database)); err != nil {
+		return false, fmt.Errorf("found %s from an interrupted restore but could not rename it back to %s: %w", old, db.Database, err)
+	}
+	// Restore disabled connections before renaming; undo that too.
+	if _, err := p.query(ctx, env, db, "postgres", "ALTER DATABASE "+quoteIdent(db.Database)+" ALLOW_CONNECTIONS true"); err != nil {
+		return true, fmt.Errorf("renamed %s back to %s but could not re-enable connections: %w", old, db.Database, err)
+	}
+	env.Logger.Warn("repaired interrupted database restore", "database", db.Database, "from", old)
+	return true, nil
 }
 
 // derivedName appends suffix to name, truncating name so the result fits

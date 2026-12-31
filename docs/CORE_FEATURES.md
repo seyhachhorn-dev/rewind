@@ -608,6 +608,9 @@ and `psql` (host mode). In Compose mode the service must be running.
 - A failed `pg_restore` never renames or drops the original (tested).
 - Open connections do not block the restore (tested against a real
   server).
+- A restore interrupted between its two renames is repaired automatically
+  on the next save or restore, with no data lost (tested against a real
+  server).
 
 **Limitations.**
 - Every save stores a full dump: no deduplication, and saves are slower

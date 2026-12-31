@@ -233,7 +233,6 @@ flowchart LR
 | The remote Docker endpoint check exists only in the Postgres provider | The Docker provider could act on a remote daemon | Share the check across providers |
 | Moving a workspace orphans its snapshots | Snapshots no longer listed after a move | A `relink` command |
 | No JSON output | Hard to script | `--json` on `list`, `inspect`, `diff` |
-| A crash between the two database renames during restore leaves `<db>_rewind_old` and no `<db>` | The next restore aborts (the missing database cannot be backed up) but does not explain or repair the state | Detect the state and rename the database back before any cleanup |
 | The generic restore engine special-cases the provider name `"docker"` when deciding which capture failures block a restore | Provider policy leaks into the engine | Let providers declare whether a failed capture must block their restore |
 
 See [CONTRIBUTING.md](../CONTRIBUTING.md) for how to pick one up.
