@@ -131,6 +131,10 @@ type Options struct {
 type Engine struct {
 	Snap   *snapshot.Engine
 	Logger *slog.Logger
+	// CaseInsensitive reports whether the workspace's filesystem ignores
+	// letter case. Nil means detect it (filesystem.CaseInsensitive); tests
+	// override it to exercise macOS behavior on Linux.
+	CaseInsensitive func(root string) bool
 }
 
 // HasChanges reports whether Apply would do anything.
@@ -184,6 +188,14 @@ func (e *Engine) Plan(ctx context.Context, ws metadata.Workspace, cfg config.Pro
 		}
 	}
 	sortActions(p.Actions)
+
+	caseInsensitive := filesystem.CaseInsensitive
+	if e.CaseInsensitive != nil {
+		caseInsensitive = e.CaseInsensitive
+	}
+	if caseInsensitive(ws.Root) {
+		p.Actions, p.Conflicts = rejectCaseCollisions(p.Actions, p.Conflicts, m, d.Changes)
+	}
 
 	// Reject writes whose parent directories are symlinks or files that are
 	// not themselves being removed.
@@ -469,6 +481,45 @@ func (e *Engine) applyServices(ctx context.Context, ws metadata.Workspace, steps
 		}
 	}
 	return results
+}
+
+// rejectCaseCollisions turns actions into conflicts when their path differs
+// only in letter case from another snapshot or current path. On a
+// case-insensitive filesystem such paths name the same file. Renaming
+// Readme.md to README.md would otherwise plan "delete README.md" (created
+// since the snapshot) and "Readme.md unchanged", and deleting README.md
+// would delete the only copy.
+func rejectCaseCollisions(actions []Action, conflicts []Conflict, m *manifest.Manifest, changes []diff.Change) ([]Action, []Conflict) {
+	byFold := map[string][]string{}
+	add := func(p string) {
+		k := strings.ToLower(p)
+		if !slices.Contains(byFold[k], p) {
+			byFold[k] = append(byFold[k], p)
+		}
+	}
+	for _, f := range m.Files {
+		add(f.Path)
+	}
+	for _, c := range changes {
+		add(c.Path)
+	}
+	kept := actions[:0]
+	for _, a := range actions {
+		var others []string
+		for _, p := range byFold[strings.ToLower(a.Path)] {
+			if p != a.Path {
+				others = append(others, p)
+			}
+		}
+		if len(others) == 0 {
+			kept = append(kept, a)
+			continue
+		}
+		conflicts = append(conflicts, Conflict{a.Path, fmt.Sprintf(
+			"differs only in letter case from %s; on this case-insensitive filesystem they are the same file, so restore will not touch it. Rename it manually",
+			strings.Join(others, ", "))})
+	}
+	return kept, conflicts
 }
 
 // hasProviderError reports whether a recovery snapshot recorded a capture

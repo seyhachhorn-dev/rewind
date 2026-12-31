@@ -377,6 +377,19 @@ func Hash(ctx context.Context, root string, cands []Candidate) ([]manifest.File,
 	return files, skipped, nil
 }
 
+// CaseInsensitive reports whether the filesystem holding the workspace at
+// root treats names that differ only in letter case as the same file, as
+// macOS (APFS, HFS+) and Windows do by default. It compares the workspace's
+// .rewind directory with .REWIND, so it needs no writes.
+func CaseInsensitive(root string) bool {
+	a, err := os.Stat(filepath.Join(root, config.DirName))
+	if err != nil {
+		return false
+	}
+	b, err := os.Stat(filepath.Join(root, strings.ToUpper(config.DirName)))
+	return err == nil && os.SameFile(a, b)
+}
+
 // CompileRules builds Rules from configuration. Ignored is left nil; set it
 // from the VCS if the workspace has one.
 func CompileRules(cfg config.Snapshot) (Rules, error) {

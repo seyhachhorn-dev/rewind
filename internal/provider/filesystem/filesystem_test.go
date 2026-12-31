@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"syscall"
 	"testing"
@@ -283,5 +284,27 @@ func TestStoreDetectsChangedFile(t *testing.T) {
 	}
 	if !res.Incomplete || len(res.Warnings) != 1 {
 		t.Errorf("change not detected: %+v", res)
+	}
+}
+
+func TestCaseInsensitiveDetection(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".rewind"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got := CaseInsensitive(root)
+	switch runtime.GOOS {
+	case "linux":
+		if got {
+			t.Error("Linux temp directory reported as case-insensitive")
+		}
+	case "darwin":
+		// macOS defaults to case-insensitive APFS (as on CI runners).
+		if !got {
+			t.Error("macOS temp directory reported as case-sensitive")
+		}
+	}
+	if CaseInsensitive(t.TempDir()) {
+		t.Error("directory without .rewind reported as case-insensitive")
 	}
 }

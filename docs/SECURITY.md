@@ -311,6 +311,7 @@ Status: ✅ Implemented ([`internal/provider/postgres`](../internal/provider/pos
 | Repository config is otherwise trusted | `core.fsmonitor` is disabled. Other config affecting the commands used (e.g. `core.excludesFile`) is honored as Git would honor it |
 | Symlink targets are restored as recorded | Including targets outside the workspace (with a warning) |
 | No audit log | Restores are logged only at the configured log level |
+| Case-insensitive filesystems (macOS) | Restore refuses any change to a path that differs only in letter case from another snapshot or current path, because both names refer to the same file there. Detection compares `.rewind` with `.REWIND`. Folding uses simple lowercase comparison; Unicode normalization differences (NFC vs NFD names) are not handled |
 | Database left closed to connections | If a restore is interrupted after disabling connections but before the first rename, the database exists but refuses connections. Rewind cannot tell this apart from a deliberate setting, so it reports the cause and the fix (`ALTER DATABASE … ALLOW_CONNECTIONS true`) instead of changing it. An interruption *between* the renames is repaired automatically (see [LLD: failure recovery](LLD.md)) |
 
 ## Reporting a vulnerability

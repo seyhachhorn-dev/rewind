@@ -479,3 +479,55 @@ func TestPlanReportsGitState(t *testing.T) {
 		t.Errorf("a.go = %q", f.read("a.go"))
 	}
 }
+
+func TestCaseOnlyRenameOnCaseInsensitiveFS(t *testing.T) {
+	f := setup(t)
+	f.engine.CaseInsensitive = func(string) bool { return true } // simulate macOS
+	f.write("Readme.md", "docs")
+	f.write("main.go", "v1")
+	s := f.save("s")
+
+	// Rename by letter case only, plus an unrelated change.
+	os.Rename(filepath.Join(f.root, "Readme.md"), filepath.Join(f.root, "README.md"))
+	f.write("main.go", "v2")
+
+	p := f.plan(s, Options{})
+	conflicted := map[string]bool{}
+	for _, c := range p.Conflicts {
+		conflicted[c.Path] = strings.Contains(c.Reason, "letter case")
+	}
+	if !conflicted["README.md"] || !conflicted["Readme.md"] {
+		t.Fatalf("conflicts = %+v", p.Conflicts)
+	}
+	for _, a := range p.Actions {
+		if strings.EqualFold(a.Path, "readme.md") {
+			t.Errorf("case-colliding action planned: %+v", a)
+		}
+	}
+
+	res, err := f.engine.Apply(context.Background(), f.ws, f.cfg, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.read("README.md") != "docs" {
+		t.Error("the renamed file was deleted or changed")
+	}
+	if f.read("main.go") != "v1" || len(res.Applied) != 1 {
+		t.Errorf("unrelated change not restored: main.go=%q applied=%d", f.read("main.go"), len(res.Applied))
+	}
+}
+
+func TestCaseOnlyRenameOnCaseSensitiveFS(t *testing.T) {
+	f := setup(t)
+	f.engine.CaseInsensitive = func(string) bool { return false } // Linux
+	f.write("Readme.md", "docs")
+	s := f.save("s")
+	os.Rename(filepath.Join(f.root, "Readme.md"), filepath.Join(f.root, "README.md"))
+
+	// On a case-sensitive filesystem these are different files, and the
+	// rename is undone normally.
+	f.restore(s, Options{})
+	if f.read("Readme.md") != "docs" || f.exists("README.md") {
+		t.Error("case rename not reverted on a case-sensitive filesystem")
+	}
+}
