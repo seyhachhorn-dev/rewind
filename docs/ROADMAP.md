@@ -211,7 +211,11 @@ flowchart LR
   - ⏳ Integration test suite (`tests/integration`)
   - ⏳ Example projects
   - ⏳ External security review
-  - ⏳ macOS and Windows support (design only so far)
+  - 🟡 macOS: builds, runs the test suite in CI (`macos-latest`), and
+    guards against case-insensitive filesystems in restore. Experimental
+  - ⏳ Native Windows: needs `LockFileEx` instead of `flock`, ACL-based
+    private-directory checks, symlink-privilege handling, and `npipe://`
+    Docker endpoints. Use WSL2 meanwhile
 - **Dependencies.** Phase 6 at least.
 - **Acceptance criteria (💡 Proposed).** Reproducible static Linux builds.
   A documented security policy.

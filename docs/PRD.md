@@ -160,7 +160,7 @@ that runs as a normal user on any filesystem. See
 | NFR-06 | Performance | Measured on 20,000 small files: first save **1.4 s**, unchanged re-save **0.7 s** (0 new bytes) | ✅ Implemented (measured) |
 | NFR-07 | Storage efficiency | 7 MB of small-file content used **86 MB** on disk, because each blob is a separate file (4 KiB minimum). Pack files are planned | 🟡 Partial |
 | NFR-08 | Offline | No network access at runtime. Docker restore uses `--pull never` | ✅ Implemented |
-| NFR-09 | Portability | Linux only today. The design avoids Linux-only assumptions where practical (Linux-specific calls: `flock`, `O_NONBLOCK`, `ENOTDIR` handling) | 🟡 Partial |
+| NFR-09 | Portability | Linux supported; macOS experimental (builds, CI-tested, case-insensitive filesystem guard in restore); native Windows not supported (needs `LockFileEx`, ACL checks, `npipe://`), WSL2 works | 🟡 Partial |
 | NFR-10 | Distribution | Single static binary (`CGO_ENABLED=0`, pure-Go SQLite) | ✅ Implemented (build), ⏳ release artifacts planned |
 | NFR-11 | Least privilege | State-changing commands refuse to run as root unless `REWIND_ALLOW_ROOT=1` | ✅ Implemented |
 

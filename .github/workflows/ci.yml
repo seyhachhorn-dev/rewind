@@ -18,3 +18,17 @@ jobs:
           go-version-file: go.mod
       - run: make check
       - run: make build && ./bin/rewind version
+
+  # macOS support is experimental. This job is the only place the suite runs
+  # on a real (case-insensitive APFS) filesystem. Docker/PostgreSQL tests
+  # skip because the runner has no Docker images.
+  test-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test -race -short ./...
+      - run: make build && ./bin/rewind version

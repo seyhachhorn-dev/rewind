@@ -10,7 +10,12 @@ It is a single Go binary with no server, account, or network dependency.
 > **Status: early development.** The files-and-Git core (v0.1.x) and the
 > Docker Compose and PostgreSQL integrations (on `main`, to be released as
 > v0.2.0) are implemented and tested, but Rewind is not yet battle-tested.
-> Do not rely on it as your only backup. Linux only.
+> Do not rely on it as your only backup.
+
+**Platforms:** Linux is supported. macOS is **experimental**: it builds and
+its test suite runs in CI, but it has not been used much in practice.
+Windows is not supported natively; use [WSL2](https://learn.microsoft.com/windows/wsl/),
+where Rewind runs as on Linux.
 
 ## The problem
 
@@ -67,7 +72,8 @@ Rationale and alternatives: [docs/TECH_STACK.md](docs/TECH_STACK.md).
 
 ## Installation
 
-Requires Linux and Go 1.26 or newer. Integrations additionally need `git`,
+Requires Linux (or experimental macOS, or WSL2 on Windows) and Go 1.26 or
+newer. Integrations additionally need `git`,
 Docker with Compose v2+, and (for host-mode databases) PostgreSQL client
 tools.
 

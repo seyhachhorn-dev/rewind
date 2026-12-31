@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/seyhachhorn-dev/rewind/internal/config"
 	"github.com/seyhachhorn-dev/rewind/internal/manifest"
@@ -111,7 +112,7 @@ func Compare(ctx context.Context, root string, rules filesystem.Rules, m *manife
 			}
 			have, err = filesystem.Inspect(r, want.Path)
 			switch {
-			case errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscallENOTDIR):
+			case errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR):
 				res.Changes = append(res.Changes, Change{Path: want.Path, Kind: Deleted, Snapshot: want})
 				continue
 			case err != nil:

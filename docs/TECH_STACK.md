@@ -236,8 +236,11 @@ See [Security](SECURITY.md).
   latter reports version `v0.1.0-dev`, because only the Makefile sets the
   version ldflags; reading `debug.BuildInfo.Main.Version` would fix this.
 - ⏳ Planned (Phase 10): GitHub Releases with static Linux binaries
-  (likely via GoReleaser), checksums, an install script, and macOS and
-  Windows builds once filesystem and permission semantics are ported.
+  (likely via GoReleaser), checksums, and an install script.
+- 🟡 macOS is experimental: it builds and its tests run in CI. Native
+  Windows is not supported; use WSL2. The Unix-specific pieces are `flock`,
+  permission-bit checks, `O_NONBLOCK`, and the `unix://` Docker endpoint
+  check.
 
 ## Future frontend and dashboard
 

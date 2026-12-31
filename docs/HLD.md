@@ -270,7 +270,10 @@ flowchart LR
 - **Local only.** There is no network listener and no remote storage. The
   only network activity comes from external tools Rewind invokes, and
   Compose restore passes `--pull never`.
-- **Linux only** today. Path handling and `flock(2)` are Linux-specific.
+- **Linux** is supported; **macOS** is experimental (builds, tested in CI,
+  and restore guards against case-insensitive filesystems). Native Windows
+  is not supported (`flock(2)`, permission bits, `unix://` Docker endpoints);
+  WSL2 works.
 - **Optional dependencies.** Git, Docker, and PostgreSQL tools are needed
   only for their respective features. Their absence degrades to warnings.
 

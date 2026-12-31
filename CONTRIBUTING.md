@@ -21,7 +21,7 @@ Before you start:
 
 | Tool | Version | Why |
 |---|---|---|
-| Linux | any recent distribution | Rewind is Linux-only today |
+| Linux (or macOS) | any recent version | Linux is supported; macOS is experimental and tested in CI |
 | Go | version in `go.mod` (1.26.8) | build and test |
 | Git | 2.28 or newer | the Git provider and its tests (they use `git init -b`) |
 | make | any | build targets |
